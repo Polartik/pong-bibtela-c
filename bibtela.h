@@ -16,9 +16,11 @@
 #include <ncurses.h>
 #endif
 
-/* Dimensoes padrao da matriz da tela (compativel com terminal 80x24) */
+/* Dimensoes base e limites maximos da matriz da tela */
 #define TELA_LINHAS 24
 #define TELA_COLUNAS 80
+#define TELA_MAX_LINHAS 34
+#define TELA_MAX_COLUNAS 108
 
 /* Identificadores de pares de cores para a interface TUI */
 #define COR_PADRAO 0
@@ -45,11 +47,11 @@
 /*
  * Estrutura Tela:
  * Armazena a matriz de caracteres (buffer logico de exibicao) e a matriz
- * paralela de cores para renderizacao sincronizada no terminal.
+ * paralela de cores, alem das dimensoes ativas adaptadas ao terminal.
  */
 typedef struct {
-    char matriz[TELA_LINHAS][TELA_COLUNAS];
-    int cores[TELA_LINHAS][TELA_COLUNAS];
+    char matriz[TELA_MAX_LINHAS][TELA_MAX_COLUNAS];
+    int cores[TELA_MAX_LINHAS][TELA_MAX_COLUNAS];
     int linhas;
     int colunas;
 } Tela;
@@ -70,10 +72,16 @@ typedef struct {
 
 /*
  * Inicializa o modo curses, desativa eco de teclas, ativa captura de teclas
- * especiais (setas), oculta o cursor, configura cores e define o atraso de
- * leitura do teclado (0 = sem bloqueio via nodelay, >0 = timeout em ms).
+ * especiais (setas), oculta o cursor, configura cores, ajusta as dimensoes
+ * da matriz ao terminal atual e define o atraso de leitura do teclado.
  */
 void tela_inicializar(Tela *tela, int atraso_ms);
+
+/*
+ * Atualiza tela->linhas e tela->colunas conforme o tamanho real da janela
+ * obtido por getmaxyx(stdscr, ...), mantendo entre o minimo (24x80) e o maximo.
+ */
+void tela_atualizar_dimensoes(Tela *tela);
 
 /*
  * Encerra o modo curses com seguranca, restaurando o terminal padrao.
@@ -147,8 +155,8 @@ void tela_desenhar_linha_vertical_pontilhada(Tela *tela,
                                              int cor);
 
 /*
- * Transfere o conteudo da matriz logica (caracteres e cores) para a tela do
- * terminal utilizando as rotinas de renderizacao do curses e chama refresh().
+ * Transfere o conteudo da matriz logica (caracteres e cores) para o centro da
+ * janela real do terminal usando getmaxyx(stdscr, ...) e chama refresh().
  */
 void tela_renderizar(const Tela *tela);
 
@@ -189,9 +197,23 @@ void tela_desenhar_placar(Tela *tela,
                           int meta_pontos);
 
 /*
- * Exibe um menu interativo centralizado na matriz e permite navegar com
- * setas/W/S e confirmar com Enter/Espaco. Retorna o indice da opcao escolhida
- * (0 a num_opcoes - 1) ou -1 caso o usuario pressione ESC ou 'q'.
+ * Versao estendida do placar permitindo destacar cores (ex.: piscar ao pontuar).
+ */
+void tela_desenhar_placar_destaque(Tela *tela,
+                                   int pontos_j1,
+                                   int pontos_j2,
+                                   const char *nome_j1,
+                                   const char *nome_j2,
+                                   int velocidade_pct,
+                                   int rally,
+                                   int meta_pontos,
+                                   int cor_placar,
+                                   int cor_info);
+
+/*
+ * Exibe um menu interativo centralizado vertical e horizontalmente na matriz e
+ * permite navegar com setas/W/S e confirmar com Enter/Espaco. Retorna o indice
+ * da opcao escolhida (0 a num_opcoes - 1) ou -1 caso pressione ESC ou 'q'.
  */
 int tela_exibir_menu(Tela *tela,
                      const char *titulo,

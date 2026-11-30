@@ -88,6 +88,39 @@ Crie os seguintes arquivos na raiz do projeto:
 
 ---
 
+### Interação #02 — Centralização da TUI, fluidez a 60 FPS, compensação de proporção e animação de ponto
+- **Data:** 30/11/2026
+- **Hora aproximada:** 14:30 (UTC-3)
+- **Ferramenta / Plataforma:** Antigravity (IDE agêntica)
+- **Modelo / Versão:** Gemini 4 Hydrogen (High) / Gemini
+- **Integrante responsável:** Samuel Moreira Alencar
+- **Objetivo:** Centralizar horizontal e verticalmente a interface no terminal com `getmaxyx`, aproveitar melhor a altura útil sem espaço vazio inferior, suavizar o movimento da bola (compensando a proporção ~1:2 dos caracteres do terminal a ~60 FPS) e das raquetes, e adicionar animação de explosão e piscar de borda/placar ao marcar ponto nas laterais.
+
+#### Prompt utilizado na íntegra:
+```text
+Mantenha o registro da primeira versão no Git/GitHub e aplique as seguintes melhorias e correções no projeto em C:\Users\Samuel\Desktop\ProgramacaoEstruturada\projeto-ping-pong:
+
+1. Centralização da interface TUI na janela do terminal:
+   - Ajuste o cálculo de centralização usando as dimensões reais da janela do terminal (`getmaxyx(stdscr, ...)` no PDCurses/ncurses) para centralizar tanto horizontalmente quanto verticalmente o quadro principal, menus, placar e arena do Pong, evitando que fique colado no topo/canto superior esquerdo.
+   - Reorganize o layout vertical para que o placar, a arena e as instruções ocupem bem a área útil da janela sem sobrar um bloco grande vazio embaixo.
+
+2. Fluidez, velocidade e movimento diagonal da bola e das raquetes:
+   - Reduza o atraso/delay do loop principal e ajuste a taxa de atualização para deixar o jogo rápido e responsivo.
+   - Corrija o movimento diagonal da bola: como caracteres de terminal são mais altos que largos (~1:2), compense a proporção de linhas vs. colunas (ex.: passo horizontal maior ou acumulador de posição fracionária `float`/`double` convertido para coordenadas da matriz) para que a diagonal pareça contínua e natural em vez de fazer "escada" travada.
+   - Melhore a resposta das raquetes (P1, P2 e CPU) para que o movimento para cima e para baixo seja suave e sem travamentos ao segurar a tecla.
+
+3. Animação de ponto nas laterais (P1, P2 ou CPU):
+   - Quando a bola atingir a lateral esquerda ou direita e marcar ponto para quem acertou/venceu o rally, exiba uma animação curta e visualmente marcante na tela antes de iniciar a próxima bola: faça a bola "explodir/sumir" em partículas/caracteres no ponto de impacto e pisque/mude a cor da borda lateral correspondente e do placar por alguns frames.
+   - Atualize também o `DIARIO_USO_IA.md` com este novo prompt e o registro da interação, recompile `pong.exe` sem avisos/erros em ANSI C, faça um novo commit descritivo e envie (`git push`) para a branch `main` em https://github.com/Polartik/pong-bibtela-c.git.
+```
+
+#### Resultados e validação realizados pela equipe:
+- Adicionadas `tela_atualizar_dimensoes` e `tela_desenhar_placar_destaque` na `bibtela`, além da centralização por `getmaxyx(stdscr, ...)` em `tela_renderizar`.
+- Ajustado o loop da partida para ~60 FPS (`FRAME_MS = 16`), adicionada compensação `ASPECTO_TERMINAL = 0.50`, suavização de entrada contínua (`ControleSuave`) para P1/P2, movimento contínuo da CPU e animação de explosão/piscar (`animar_ponto_lateral`).
+- Recompilado com `gcc -ansi -Wall -Wextra -pedantic` sem avisos ou erros.
+
+---
+
 ## Modelo para Novas Interações (Copiar e Preencher)
 
 Caso algum integrante da equipe realize novas consultas à IA para ajustes, testes ou preparação da arguição oral, adicione uma nova seção abaixo seguindo o modelo:

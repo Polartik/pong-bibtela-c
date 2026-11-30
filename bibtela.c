@@ -60,6 +60,38 @@ static void inicializar_cores(void) {
     }
 }
 
+void tela_atualizar_dimensoes(Tela *tela) {
+    int max_y;
+    int max_x;
+    int novas_linhas;
+    int novas_colunas;
+
+    if (tela == NULL) {
+        return;
+    }
+
+    getmaxyx(stdscr, max_y, max_x);
+
+    if (max_y <= TELA_LINHAS) {
+        novas_linhas = TELA_LINHAS;
+    } else if (max_y >= TELA_MAX_LINHAS) {
+        novas_linhas = TELA_MAX_LINHAS;
+    } else {
+        novas_linhas = max_y;
+    }
+
+    if (max_x <= TELA_COLUNAS) {
+        novas_colunas = TELA_COLUNAS;
+    } else if (max_x >= TELA_MAX_COLUNAS) {
+        novas_colunas = TELA_MAX_COLUNAS;
+    } else {
+        novas_colunas = max_x;
+    }
+
+    tela->linhas = novas_linhas;
+    tela->colunas = novas_colunas;
+}
+
 void tela_inicializar(Tela *tela, int atraso_ms) {
     if (tela == NULL) {
         return;
@@ -74,8 +106,7 @@ void tela_inicializar(Tela *tela, int atraso_ms) {
     inicializar_cores();
     tela_configurar_bloqueio(atraso_ms);
 
-    tela->linhas = TELA_LINHAS;
-    tela->colunas = TELA_COLUNAS;
+    tela_atualizar_dimensoes(tela);
     tela_limpar_matriz(tela);
     clear();
     refresh();
@@ -104,7 +135,7 @@ int tela_capturar_tecla(void) {
     int ch;
 
     ch = getch();
-    if (ch == ERR) {
+    if (ch == ERR || ch == KEY_RESIZE) {
         return TECLA_NENHUMA;
     }
 
@@ -129,8 +160,8 @@ void tela_limpar_matriz(Tela *tela) {
         return;
     }
 
-    for (l = 0; l < tela->linhas; l++) {
-        for (c = 0; c < tela->colunas; c++) {
+    for (l = 0; l < TELA_MAX_LINHAS; l++) {
+        for (c = 0; c < TELA_MAX_COLUNAS; c++) {
             tela->matriz[l][c] = ' ';
             tela->cores[l][c] = COR_PADRAO;
         }
@@ -247,6 +278,10 @@ void tela_renderizar(const Tela *tela) {
     int c;
     int max_y;
     int max_x;
+    int offset_y;
+    int offset_x;
+    int lim_linhas;
+    int lim_colunas;
     int cor_atual;
     chtype attr;
 
@@ -255,15 +290,24 @@ void tela_renderizar(const Tela *tela) {
     }
 
     getmaxyx(stdscr, max_y, max_x);
+
+    /* Centraliza toda a matriz na janela real do terminal */
+    offset_y = (max_y > tela->linhas) ? (max_y - tela->linhas) / 2 : 0;
+    offset_x = (max_x > tela->colunas) ? (max_x - tela->colunas) / 2 : 0;
+
+    lim_linhas = (tela->linhas < max_y) ? tela->linhas : max_y;
+    lim_colunas = (tela->colunas < max_x) ? tela->colunas : max_x;
+
     erase();
 
-    /* Desenha apenas dentro das dimensoes visiveis do terminal */
-    for (l = 0; l < tela->linhas && l < max_y; l++) {
-        for (c = 0; c < tela->colunas && c < max_x; c++) {
+    for (l = 0; l < lim_linhas; l++) {
+        for (c = 0; c < lim_colunas; c++) {
             cor_atual = tela->cores[l][c];
             attr = obter_atributo_cor(cor_atual);
             attron(attr);
-            mvaddch(l, c, (chtype)(unsigned char)tela->matriz[l][c]);
+            mvaddch(offset_y + l,
+                    offset_x + c,
+                    (chtype)(unsigned char)tela->matriz[l][c]);
             attroff(attr);
         }
     }
@@ -327,16 +371,18 @@ void tela_desenhar_raquete(Tela *tela, const Raquete *raquete) {
     }
 }
 
-void tela_desenhar_placar(Tela *tela,
-                          int pontos_j1,
-                          int pontos_j2,
-                          const char *nome_j1,
-                          const char *nome_j2,
-                          int velocidade_pct,
-                          int rally,
-                          int meta_pontos) {
-    char linha_placar[TELA_COLUNAS + 1];
-    char linha_info[TELA_COLUNAS + 1];
+void tela_desenhar_placar_destaque(Tela *tela,
+                                   int pontos_j1,
+                                   int pontos_j2,
+                                   const char *nome_j1,
+                                   const char *nome_j2,
+                                   int velocidade_pct,
+                                   int rally,
+                                   int meta_pontos,
+                                   int cor_placar,
+                                   int cor_info) {
+    char linha_placar[TELA_MAX_COLUNAS + 1];
+    char linha_info[TELA_MAX_COLUNAS + 1];
     const char *n1;
     const char *n2;
 
@@ -354,8 +400,28 @@ void tela_desenhar_placar(Tela *tela,
             velocidade_pct,
             rally);
 
-    tela_escrever_centralizado(tela, 0, linha_placar, COR_PLACAR);
-    tela_escrever_centralizado(tela, 1, linha_info, COR_TITULO);
+    tela_escrever_centralizado(tela, 0, linha_placar, cor_placar);
+    tela_escrever_centralizado(tela, 1, linha_info, cor_info);
+}
+
+void tela_desenhar_placar(Tela *tela,
+                          int pontos_j1,
+                          int pontos_j2,
+                          const char *nome_j1,
+                          const char *nome_j2,
+                          int velocidade_pct,
+                          int rally,
+                          int meta_pontos) {
+    tela_desenhar_placar_destaque(tela,
+                                  pontos_j1,
+                                  pontos_j2,
+                                  nome_j1,
+                                  nome_j2,
+                                  velocidade_pct,
+                                  rally,
+                                  meta_pontos,
+                                  COR_PLACAR,
+                                  COR_TITULO);
 }
 
 int tela_exibir_menu(Tela *tela,
@@ -366,37 +432,65 @@ int tela_exibir_menu(Tela *tela,
     int selecionado;
     int tecla;
     int i;
+    int altura_caixa;
+    int area_util_ini;
+    int area_util_fim;
     int lin_ini;
     int lin_fim;
     int col_ini;
     int col_fim;
     int cor_item;
-    char buffer[TELA_COLUNAS + 1];
+    char buffer[TELA_MAX_COLUNAS + 1];
 
     if (tela == NULL || opcoes == NULL || num_opcoes <= 0) {
         return -1;
     }
 
     selecionado = 0;
-    lin_ini = 3;
-    lin_fim = lin_ini + num_opcoes + 7;
-    if (lin_fim >= tela->linhas - 2) {
-        lin_fim = tela->linhas - 2;
-    }
-    col_ini = 10;
-    col_fim = tela->colunas - 11;
-
-    /* Usa timeout curto no menu para responder rapido sem consumir CPU */
-    tela_configurar_bloqueio(50);
+    tela_configurar_bloqueio(40);
 
     while (1) {
+        tela_atualizar_dimensoes(tela);
         tela_limpar_matriz(tela);
 
-        /* Moldura externa decorativa do terminal */
-        tela_desenhar_retangulo(tela, 0, 0, tela->linhas - 1, tela->colunas - 1, '=', '|', '+', COR_BORDA);
-        tela_escrever_centralizado(tela, 1, "PROJETO PONG - BIBTELA TUI (ANSI C)", COR_TITULO);
+        /* Moldura externa ocupando toda a area util */
+        tela_desenhar_retangulo(tela,
+                                0,
+                                0,
+                                tela->linhas - 1,
+                                tela->colunas - 1,
+                                '=',
+                                '|',
+                                '+',
+                                COR_BORDA);
+        tela_escrever_centralizado(tela,
+                                   2,
+                                   "PROJETO PONG - BIBTELA TUI (ANSI C)",
+                                   COR_TITULO);
+        tela_escrever_centralizado(tela,
+                                   3,
+                                   "Programacao Estruturada | Samuel, Luidi e Savio",
+                                   COR_REDE);
 
-        /* Caixa do menu */
+        /* Centraliza verticalmente a caixa do menu sem deixar bloco vazio embaixo */
+        altura_caixa = num_opcoes + 7;
+        area_util_ini = 5;
+        area_util_fim = tela->linhas - 4;
+        lin_ini = area_util_ini + ((area_util_fim - area_util_ini + 1) - altura_caixa) / 2;
+        if (lin_ini < area_util_ini) {
+            lin_ini = area_util_ini;
+        }
+        lin_fim = lin_ini + altura_caixa - 1;
+        if (lin_fim > area_util_fim) {
+            lin_fim = area_util_fim;
+        }
+
+        col_ini = (tela->colunas - 58) / 2;
+        if (col_ini < 4) {
+            col_ini = 4;
+        }
+        col_fim = tela->colunas - 1 - col_ini;
+
         tela_desenhar_retangulo(tela, lin_ini, col_ini, lin_fim, col_fim, '-', '|', '+', COR_BORDA);
 
         if (titulo != NULL) {
