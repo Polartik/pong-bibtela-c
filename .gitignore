@@ -1,0 +1,20 @@
+# Arquivos objeto e temporarios de compilacao
+*.o
+*.obj
+*.a
+*.out
+*.tmp
+*.log
+
+# Arquivos de configuracao local de editores
+.vscode/
+*.swp
+*~
+
+# Manter codigo-fonte, documentacao, scripts e executavel final pong.exe
+!*.c
+!*.h
+!pong.exe
+!Makefile
+!compilar.bat
+!*.md
