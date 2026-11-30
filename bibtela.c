@@ -3,7 +3,7 @@
  *
  * Disciplina: Programacao Estruturada
  * Equipe: Samuel Moreira Alencar, Luidi (Patomer27), Savio (saviogmzzz)
- * Padrao: ANSI C (C89/C90)
+ * Padrao: ANSI C (C89/C90) - Tema Visual Laser Neon
  */
 
 #include "bibtela.h"
@@ -15,7 +15,8 @@ static int g_cores_ativas = 0;
 
 /*
  * Funcao auxiliar interna: retorna os atributos do curses correspondentes ao
- * identificador de cor da bibtela.
+ * identificador de cor da bibtela, aplicando brilho intenso (A_BOLD) para o
+ * aspecto laser neon e inversao (A_REVERSE) nos claroes de impacto.
  */
 static chtype obter_atributo_cor(int cor) {
     chtype attr;
@@ -29,10 +30,18 @@ static chtype obter_atributo_cor(int cor) {
 
     attr = (chtype)COLOR_PAIR(cor);
 
-    /* Destaca elementos principais do jogo com negrito para melhor contraste */
+    /* Claroes de impacto recebem brilho maximo e fundo invertido */
+    if (cor == COR_FLASH_BORDA || cor == COR_FLASH_RAQUETE_1 ||
+        cor == COR_FLASH_RAQUETE_2) {
+        attr |= (A_BOLD | A_REVERSE);
+        return attr;
+    }
+
+    /* Elementos laser neon recebem alta intensidade luminosa */
     if (cor == COR_BORDA || cor == COR_PLACAR || cor == COR_RAQUETE_1 ||
         cor == COR_RAQUETE_2 || cor == COR_BOLA || cor == COR_TITULO ||
-        cor == COR_ALERTA) {
+        cor == COR_ALERTA || cor == COR_REDE || cor == COR_RASTRO_1 ||
+        cor == COR_RASTRO_2) {
         attr |= A_BOLD;
     }
 
@@ -40,20 +49,25 @@ static chtype obter_atributo_cor(int cor) {
 }
 
 /*
- * Funcao auxiliar interna: inicializa a paleta de cores do curses.
+ * Funcao auxiliar interna: inicializa a paleta de cores laser sobre fundo preto.
  */
 static void inicializar_cores(void) {
     if (has_colors()) {
         start_color();
-        init_pair(COR_BORDA, COLOR_CYAN, COLOR_BLACK);
-        init_pair(COR_PLACAR, COLOR_YELLOW, COLOR_BLACK);
-        init_pair(COR_RAQUETE_1, COLOR_GREEN, COLOR_BLACK);
-        init_pair(COR_RAQUETE_2, COLOR_MAGENTA, COLOR_BLACK);
+        init_pair(COR_BORDA, COLOR_GREEN, COLOR_BLACK);
+        init_pair(COR_PLACAR, COLOR_CYAN, COLOR_BLACK);
+        init_pair(COR_RAQUETE_1, COLOR_BLUE, COLOR_BLACK);
+        init_pair(COR_RAQUETE_2, COLOR_RED, COLOR_BLACK);
         init_pair(COR_BOLA, COLOR_WHITE, COLOR_BLACK);
         init_pair(COR_TITULO, COLOR_CYAN, COLOR_BLACK);
         init_pair(COR_DESTAQUE, COLOR_BLACK, COLOR_CYAN);
         init_pair(COR_ALERTA, COLOR_RED, COLOR_BLACK);
-        init_pair(COR_REDE, COLOR_BLUE, COLOR_BLACK);
+        init_pair(COR_REDE, COLOR_WHITE, COLOR_BLACK);
+        init_pair(COR_RASTRO_1, COLOR_CYAN, COLOR_BLACK);
+        init_pair(COR_RASTRO_2, COLOR_BLUE, COLOR_BLACK);
+        init_pair(COR_FLASH_BORDA, COLOR_GREEN, COLOR_BLACK);
+        init_pair(COR_FLASH_RAQUETE_1, COLOR_BLUE, COLOR_BLACK);
+        init_pair(COR_FLASH_RAQUETE_2, COLOR_RED, COLOR_BLACK);
         g_cores_ativas = 1;
     } else {
         g_cores_ativas = 0;
@@ -223,6 +237,40 @@ void tela_desenhar_retangulo(Tela *tela,
     tela_definir_caractere(tela, lin_fim, col_fim, canto, cor);
 }
 
+void tela_desenhar_feixe_horizontal(Tela *tela,
+                                    int linha,
+                                    int col_ini,
+                                    int col_fim,
+                                    char simbolo,
+                                    int cor) {
+    int c;
+
+    if (tela == NULL) {
+        return;
+    }
+
+    for (c = col_ini; c <= col_fim; c++) {
+        tela_definir_caractere(tela, linha, c, simbolo, cor);
+    }
+}
+
+void tela_desenhar_feixe_vertical(Tela *tela,
+                                  int lin_ini,
+                                  int lin_fim,
+                                  int coluna,
+                                  char simbolo,
+                                  int cor) {
+    int l;
+
+    if (tela == NULL) {
+        return;
+    }
+
+    for (l = lin_ini; l <= lin_fim; l++) {
+        tela_definir_caractere(tela, l, coluna, simbolo, cor);
+    }
+}
+
 void tela_desenhar_linha_vertical_pontilhada(Tela *tela,
                                              int lin_ini,
                                              int lin_fim,
@@ -311,7 +359,7 @@ void tela_mover_raquete(Raquete *raquete, int delta_y, int lin_min, int lin_max)
     raquete->y = novo_y;
 }
 
-void tela_desenhar_raquete(Tela *tela, const Raquete *raquete) {
+void tela_desenhar_raquete_efeito(Tela *tela, const Raquete *raquete, int cor_efeito) {
     int i;
 
     if (tela == NULL || raquete == NULL) {
@@ -323,8 +371,16 @@ void tela_desenhar_raquete(Tela *tela, const Raquete *raquete) {
                                raquete->y + i,
                                raquete->x,
                                raquete->simbolo,
-                               raquete->cor);
+                               cor_efeito);
     }
+}
+
+void tela_desenhar_raquete(Tela *tela, const Raquete *raquete) {
+    if (raquete == NULL) {
+        return;
+    }
+
+    tela_desenhar_raquete_efeito(tela, raquete, raquete->cor);
 }
 
 void tela_desenhar_placar(Tela *tela,
@@ -349,7 +405,7 @@ void tela_desenhar_placar(Tela *tela,
 
     sprintf(linha_placar, "%-12s [%02d]   x   [%02d] %12s", n1, pontos_j1, pontos_j2, n2);
     sprintf(linha_info,
-            "PONG INTERATIVO  |  META: %d PTS  |  VELOCIDADE: %3d%%  |  RALLY: %02d",
+            "PONG LASER  |  META: %d PTS  |  VELOCIDADE: %3d%%  |  RALLY: %02d",
             meta_pontos,
             velocidade_pct,
             rally);
@@ -394,7 +450,7 @@ int tela_exibir_menu(Tela *tela,
 
         /* Moldura externa decorativa do terminal */
         tela_desenhar_retangulo(tela, 0, 0, tela->linhas - 1, tela->colunas - 1, '=', '|', '+', COR_BORDA);
-        tela_escrever_centralizado(tela, 1, "PROJETO PONG - BIBTELA TUI (ANSI C)", COR_TITULO);
+        tela_escrever_centralizado(tela, 1, "PROJETO PONG LASER - BIBTELA TUI (ANSI C)", COR_TITULO);
 
         /* Caixa do menu */
         tela_desenhar_retangulo(tela, lin_ini, col_ini, lin_fim, col_fim, '-', '|', '+', COR_BORDA);

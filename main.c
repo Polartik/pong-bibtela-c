@@ -3,7 +3,7 @@
  *
  * Disciplina: Programacao Estruturada (Prof. Jose Eleudson Gurgel Queiroz)
  * Equipe: Samuel Moreira Alencar, Luidi (Patomer27), Savio (saviogmzzz)
- * Padrao: ANSI C (C89/C90)
+ * Padrao: ANSI C (C89/C90) - Tema Visual Laser Neon
  */
 
 #include "bibtela.h"
@@ -18,7 +18,7 @@
 #define QUADRA_COL_INI 1
 #define QUADRA_COL_FIM 78
 
-/* Area jogavel interna (descontando as bordas da quadra) */
+/* Area jogavel interna (descontando os feixes horizontais superior e inferior) */
 #define ARENA_LIN_MIN (QUADRA_LIN_INI + 1)
 #define ARENA_LIN_MAX (QUADRA_LIN_FIM - 1)
 #define ARENA_COL_MIN (QUADRA_COL_INI + 1)
@@ -32,7 +32,7 @@
 #define RAQUETE_ALTURA 4
 #define META_PONTOS 7
 #define FRAME_MS 33
-#define RASTRO_MAX 3
+#define RASTRO_MAX 7
 
 /* Parametros de fisica da bola */
 #define VELOCIDADE_INICIAL 0.62
@@ -77,6 +77,8 @@ typedef struct {
     int ia_tick;
     int flash_borda_sup;
     int flash_borda_inf;
+    int flash_raquete_j1;
+    int flash_raquete_j2;
 } EstadoPartida;
 
 /*
@@ -154,6 +156,8 @@ static void inicializar_partida(EstadoPartida *estado, ModoJogo modo) {
     estado->ia_tick = 0;
     estado->flash_borda_sup = 0;
     estado->flash_borda_inf = 0;
+    estado->flash_raquete_j1 = 0;
+    estado->flash_raquete_j2 = 0;
 
     y_inicial = ARENA_MEIO_LIN - (RAQUETE_ALTURA / 2);
     tela_inicializar_raquete(&estado->raquete_j1,
@@ -161,13 +165,13 @@ static void inicializar_partida(EstadoPartida *estado, ModoJogo modo) {
                              y_inicial,
                              RAQUETE_ALTURA,
                              COR_RAQUETE_1,
-                             '#');
+                             '|');
     tela_inicializar_raquete(&estado->raquete_j2,
                              RAQUETE_J2_X,
                              y_inicial,
                              RAQUETE_ALTURA,
                              COR_RAQUETE_2,
-                             '#');
+                             '|');
 
     lancar_bola(&estado->bola, (rand() % 2 == 0) ? 1 : -1);
 }
@@ -189,21 +193,39 @@ static const char *obter_nome_j2(ModoJogo modo) {
 }
 
 /*
- * Desenha o rastro de movimento e a bola na matriz da tela.
+ * Desenha o rastro luminoso em degrade (ciano -> azul) e a bola branca
+ * intensa na matriz da tela.
  */
 static void desenhar_bola_com_rastro(Tela *tela, const Bola *bola) {
     int i;
     int bx;
     int by;
     char ch_rastro;
+    int cor_rastro;
 
     for (i = bola->rastro_qtd - 1; i >= 1; i--) {
-        ch_rastro = (i == 1) ? '*' : '.';
+        if (i == 1) {
+            ch_rastro = '@';
+            cor_rastro = COR_RASTRO_1;
+        } else if (i == 2) {
+            ch_rastro = '*';
+            cor_rastro = COR_RASTRO_1;
+        } else if (i == 3) {
+            ch_rastro = '+';
+            cor_rastro = COR_RASTRO_2;
+        } else if (i == 4) {
+            ch_rastro = ':';
+            cor_rastro = COR_RASTRO_2;
+        } else {
+            ch_rastro = '.';
+            cor_rastro = COR_RASTRO_2;
+        }
+
         tela_definir_caractere(tela,
                                bola->rastro_y[i],
                                bola->rastro_x[i],
                                ch_rastro,
-                               COR_REDE);
+                               cor_rastro);
     }
 
     bx = (int)(bola->x + 0.5);
@@ -212,12 +234,15 @@ static void desenhar_bola_com_rastro(Tela *tela, const Bola *bola) {
 }
 
 /*
- * Renderiza toda a cena da partida: placar no topo, quadra, rede, raquetes,
- * bola com rastro e barra de controles no rodape.
+ * Renderiza toda a cena da partida com aspecto laser neon: placar no topo,
+ * feixes horizontais verdes, feixe central branco, bola com rastro e raquetes.
  */
 static void desenhar_cena_partida(Tela *tela, const EstadoPartida *estado) {
-    int c;
     int velocidade_pct;
+    int cor_borda_sup;
+    int cor_borda_inf;
+    int cor_raq_1;
+    int cor_raq_2;
 
     tela_limpar_matriz(tela);
 
@@ -231,41 +256,40 @@ static void desenhar_cena_partida(Tela *tela, const EstadoPartida *estado) {
                          estado->rally_atual,
                          META_PONTOS);
 
-    /* Quadra principal */
-    tela_desenhar_retangulo(tela,
-                            QUADRA_LIN_INI,
-                            QUADRA_COL_INI,
-                            QUADRA_LIN_FIM,
-                            QUADRA_COL_FIM,
-                            '-',
-                            '|',
-                            '+',
-                            COR_BORDA);
+    /* Feixes horizontais superior e inferior em verde neon (com clarao no impacto) */
+    cor_borda_sup = (estado->flash_borda_sup > 0) ? COR_FLASH_BORDA : COR_BORDA;
+    cor_borda_inf = (estado->flash_borda_inf > 0) ? COR_FLASH_BORDA : COR_BORDA;
 
-    /* Efeito visual breve ao quicar nas bordas superior ou inferior */
-    if (estado->flash_borda_sup > 0) {
-        for (c = QUADRA_COL_INI + 1; c < QUADRA_COL_FIM; c++) {
-            tela_definir_caractere(tela, QUADRA_LIN_INI, c, '=', COR_PLACAR);
-        }
-    }
-    if (estado->flash_borda_inf > 0) {
-        for (c = QUADRA_COL_INI + 1; c < QUADRA_COL_FIM; c++) {
-            tela_definir_caractere(tela, QUADRA_LIN_FIM, c, '=', COR_PLACAR);
-        }
-    }
+    tela_desenhar_feixe_horizontal(tela,
+                                   QUADRA_LIN_INI,
+                                   QUADRA_COL_INI,
+                                   QUADRA_COL_FIM,
+                                   '=',
+                                   cor_borda_sup);
+    tela_desenhar_feixe_horizontal(tela,
+                                   QUADRA_LIN_FIM,
+                                   QUADRA_COL_INI,
+                                   QUADRA_COL_FIM,
+                                   '=',
+                                   cor_borda_inf);
 
-    /* Rede central */
-    tela_desenhar_linha_vertical_pontilhada(tela,
-                                            ARENA_LIN_MIN,
-                                            ARENA_LIN_MAX,
-                                            ARENA_MEIO_COL,
-                                            ':',
-                                            COR_REDE);
+    /* Feixe central vertical continuo branco */
+    tela_desenhar_feixe_vertical(tela,
+                                 ARENA_LIN_MIN + 1,
+                                 ARENA_LIN_MAX - 1,
+                                 ARENA_MEIO_COL,
+                                 '|',
+                                 COR_REDE);
 
-    /* Raquetes e bola */
-    tela_desenhar_raquete(tela, &estado->raquete_j1);
-    tela_desenhar_raquete(tela, &estado->raquete_j2);
+    /* Bola e rastro desenhados antes das raquetes para nao sobrepo-las */
     desenhar_bola_com_rastro(tela, &estado->bola);
+
+    /* Raquetes laser (azul esquerda, vermelha direita) com clarao na rebatida */
+    cor_raq_1 = (estado->flash_raquete_j1 > 0) ? COR_FLASH_RAQUETE_1 : COR_RAQUETE_1;
+    cor_raq_2 = (estado->flash_raquete_j2 > 0) ? COR_FLASH_RAQUETE_2 : COR_RAQUETE_2;
+
+    tela_desenhar_raquete_efeito(tela, &estado->raquete_j1, cor_raq_1);
+    tela_desenhar_raquete_efeito(tela, &estado->raquete_j2, cor_raq_2);
 
     /* Barra de instrucoes rapidas na ultima linha */
     if (estado->modo == MODO_2_JOGADORES) {
@@ -415,6 +439,12 @@ static void atualizar_bola(Tela *tela, EstadoPartida *estado) {
     if (estado->flash_borda_inf > 0) {
         estado->flash_borda_inf--;
     }
+    if (estado->flash_raquete_j1 > 0) {
+        estado->flash_raquete_j1--;
+    }
+    if (estado->flash_raquete_j2 > 0) {
+        estado->flash_raquete_j2--;
+    }
 
     sub_vx = (estado->bola.vx * estado->bola.fator_velocidade) * 0.5;
     sub_vy = (estado->bola.vy * estado->bola.fator_velocidade) * 0.5;
@@ -448,6 +478,7 @@ static void atualizar_bola(Tela *tela, EstadoPartida *estado) {
             lin_bola >= r1_topo - 1 &&
             lin_bola <= r1_base + 1) {
             estado->bola.x = (double)(estado->raquete_j1.x + 1);
+            estado->flash_raquete_j1 = 3;
             aplicar_rebote_raquete(estado, &estado->raquete_j1, 1);
             break;
         }
@@ -461,6 +492,7 @@ static void atualizar_bola(Tela *tela, EstadoPartida *estado) {
             lin_bola >= r2_topo - 1 &&
             lin_bola <= r2_base + 1) {
             estado->bola.x = (double)(estado->raquete_j2.x - 1);
+            estado->flash_raquete_j2 = 3;
             aplicar_rebote_raquete(estado, &estado->raquete_j2, -1);
             break;
         }
@@ -719,7 +751,7 @@ static void exibir_instrucoes(Tela *tela) {
         tela_escrever_texto(tela, 12, 10, "- Vence quem atingir 7 pontos primeiro.", COR_PADRAO);
         tela_escrever_texto(tela, 13, 10, "- O ponto de impacto na raquete altera o angulo do rebote.", COR_PADRAO);
         tela_escrever_texto(tela, 14, 10, "- A velocidade da bola aumenta gradualmente a cada rebatida.", COR_PADRAO);
-        tela_escrever_texto(tela, 15, 10, "- Rastro visual da bola e placar dinamico no topo da matriz.", COR_PADRAO);
+        tela_escrever_texto(tela, 15, 10, "- Visual Laser Neon com feixes continuos e rastro luminoso.", COR_PADRAO);
 
         tela_escrever_centralizado(tela, 18, "Equipe: Samuel Moreira Alencar, Luidi e Savio", COR_PLACAR);
         tela_escrever_centralizado(tela, 21, "Pressione ENTER ou ESC para voltar ao menu", COR_DESTAQUE);
@@ -752,7 +784,7 @@ int main(void) {
 
     while (1) {
         escolha = tela_exibir_menu(&tela,
-                                   "PONG INTERATIVO",
+                                   "PONG LASER",
                                    "Selecione o modo de jogo:",
                                    opcoes_menu,
                                    6);
