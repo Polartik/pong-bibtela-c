@@ -1,6 +1,7 @@
 /*
  * main.c - Jogo Pong Grafico Neon em Win32 GDI (ANSI C)
- *          Com 8 modos de jogo, selecao de cores, ativacao manual e 11 poderes
+ *          Completo: 8 modos, 11 poderes, combos, efeito curva,
+ *          obstaculos, bolas especiais, power-ups, provocacoes e replay
  *
  * Disciplina: Programacao Estruturada (Prof. Jose Eleudson Gurgel Queiroz)
  * Equipe: Samuel Moreira Alencar, Luidi (Patomer27), Savio (saviogmzzz)
@@ -25,6 +26,7 @@
 #define RAQUETE_LARG 12.0
 #define RAQUETE_ALT 86.0
 #define RAQUETE_ALT_ENCOLHIDA 44.0
+#define RAQUETE_ALT_GIGANTE 134.0
 #define RAQUETE_VEL 7.2
 #define RAQUETE_J1_X 42.0
 #define RAQUETE_J2_X (JANELA_LARGURA - 42.0 - RAQUETE_LARG)
@@ -51,8 +53,11 @@
 
 #define FRAME_ALVO_MS 16
 #define MAX_ESTRELAS 75
-#define MAX_PARTICULAS 240
+#define MAX_PARTICULAS 260
 #define MAX_BOLAS 3
+#define MAX_OBSTACULOS 2
+#define MAX_ITENS 2
+#define MAX_REPLAY_FRAMES 140
 #define RASTRO_MAX 12
 #define NUM_CORES_CUSTOM 6
 #define NUM_PODERES 12
@@ -71,10 +76,13 @@
 #define COR_PORTAL_A_BRILHO CRIAR_COR(18, 95, 130)
 #define COR_PORTAL_B_NUCLEO CRIAR_COR(215, 95, 255)
 #define COR_PORTAL_B_BRILHO CRIAR_COR(95, 25, 135)
+#define COR_OBSTACULO_NUCLEO CRIAR_COR(65, 210, 255)
+#define COR_OBSTACULO_BRILHO CRIAR_COR(20, 75, 115)
 #define COR_PART_AMARELA CRIAR_COR(255, 232, 55)
 #define COR_PART_ROSA CRIAR_COR(255, 48, 118)
 #define COR_PART_CIANO CRIAR_COR(55, 235, 255)
 #define COR_PART_ROXA CRIAR_COR(200, 90, 255)
+#define COR_PART_VERDE CRIAR_COR(80, 255, 145)
 #define COR_TEXTO_SUAVE CRIAR_COR(150, 160, 175)
 #define COR_DESTAQUE_MENU CRIAR_COR(75, 255, 168)
 #define COR_CARTAO_FUNDO CRIAR_COR(15, 18, 26)
@@ -111,6 +119,21 @@ typedef enum {
     PODER_BOLA_FLAMEJANTE = 10,
     PODER_INVISIBILIDADE = 11
 } TipoPoder;
+
+typedef enum {
+    BOLA_ESP_NORMAL = 0,
+    BOLA_ESP_ZIGZAG = 1,
+    BOLA_ESP_TURBO = 2,
+    BOLA_ESP_FANTASMA = 3
+} TipoBolaEspecial;
+
+typedef enum {
+    ITEM_RAQUETE_GRANDE = 0,
+    ITEM_CARGA_PODER = 1,
+    ITEM_ESCUDO_RAPIDO = 2,
+    ITEM_BOLA_EXTRA = 3,
+    ITEM_IMPULSO_VELOZ = 4
+} TipoItemCampo;
 
 typedef enum {
     ACAO_MENU = 0,
@@ -153,12 +176,35 @@ typedef struct {
 } Parede;
 
 typedef struct {
+    int ativo;
+    double x;
+    double y;
+    double largura;
+    double altura;
+    double vy;
+    int flash;
+} Obstaculo;
+
+typedef struct {
+    int ativo;
+    TipoItemCampo tipo;
+    double x;
+    double y;
+    double tamanho;
+    int timer_vida;
+} ItemCampo;
+
+typedef struct {
     int ativa;
     double x;
     double y;
     double vx;
     double vy;
     double velocidade;
+    double spin;
+    TipoBolaEspecial especial;
+    int fase_especial;
+    int ultimo_rebatedor;
     int super_ativa;
     int dono_super;
     int flamejante_dono;
@@ -178,8 +224,23 @@ typedef struct {
 } RaioVisual;
 
 typedef struct {
+    float j1_y;
+    float j1_alt;
+    float j2_y;
+    float j2_alt;
+    int bola_ativa[MAX_BOLAS];
+    float bola_x[MAX_BOLAS];
+    float bola_y[MAX_BOLAS];
+    int bola_super[MAX_BOLAS];
+    int bola_esp[MAX_BOLAS];
+    int pontos_j1;
+    int pontos_j2;
+} FrameReplay;
+
+typedef struct {
     ModoJogo modo;
     RegraPartida regra;
+    int obstaculos_habilitados;
     int meta_pontos;
     char nome_j1[24];
     char nome_j2[24];
@@ -190,8 +251,13 @@ typedef struct {
     int idx_cor_bola;
     Raquete j1;
     Raquete j2;
+    double vel_y_j1;
+    double vel_y_j2;
     Parede parede_j1;
     Parede parede_j2;
+    Obstaculo obstaculos[MAX_OBSTACULOS];
+    ItemCampo itens[MAX_ITENS];
+    int timer_spawn_item;
     int escudo_ativo_j1;
     int escudo_ativo_j2;
     int escudo_usado_j1;
@@ -204,6 +270,8 @@ typedef struct {
     double portal_b_y;
     int timer_encolher_j1;
     int timer_encolher_j2;
+    int timer_gigante_j1;
+    int timer_gigante_j2;
     int timer_ima_j1;
     int timer_ima_j2;
     int timer_caos;
@@ -215,6 +283,9 @@ typedef struct {
     int pontos_j2;
     int sequencia_j1;
     int sequencia_j2;
+    int combo_j1;
+    int combo_j2;
+    int maior_combo;
     int poder_pronto_j1;
     int poder_pronto_j2;
     int rally_atual;
@@ -225,6 +296,9 @@ typedef struct {
     unsigned long tempo_decorrido_ms;
     int flash_j1;
     int flash_j2;
+    int provocacao_timer;
+    int provocacao_jogador;
+    char provocacao_texto[24];
     int banner_timer;
     CorRGB banner_cor;
     char banner_texto[72];
@@ -240,6 +314,9 @@ static const OpcaoCor PALETA_CORES[NUM_CORES_CUSTOM] = {
 };
 
 static unsigned char g_pulso_anterior[256];
+static FrameReplay g_replay_buffer[MAX_REPLAY_FRAMES];
+static int g_replay_head = 0;
+static int g_replay_count = 0;
 
 static int capturar_pulso_vk(int vk) {
     int atual;
@@ -261,6 +338,37 @@ static void limpar_pulsos_teclado(void) {
     int i;
     for (i = 0; i < 256; i++) {
         g_pulso_anterior[i] = (unsigned char)tela_tecla_pressionada(i);
+    }
+}
+
+static void limpar_replay(void) {
+    g_replay_head = 0;
+    g_replay_count = 0;
+}
+
+static void gravar_frame_replay(const EstadoPartida *estado) {
+    FrameReplay *f;
+    int i;
+
+    f = &g_replay_buffer[g_replay_head];
+    f->j1_y = (float)estado->j1.y;
+    f->j1_alt = (float)estado->j1.altura;
+    f->j2_y = (float)estado->j2.y;
+    f->j2_alt = (float)estado->j2.altura;
+    f->pontos_j1 = estado->pontos_j1;
+    f->pontos_j2 = estado->pontos_j2;
+
+    for (i = 0; i < MAX_BOLAS; i++) {
+        f->bola_ativa[i] = estado->bolas[i].ativa;
+        f->bola_x[i] = (float)estado->bolas[i].x;
+        f->bola_y[i] = (float)estado->bolas[i].y;
+        f->bola_super[i] = estado->bolas[i].super_ativa;
+        f->bola_esp[i] = (int)estado->bolas[i].especial;
+    }
+
+    g_replay_head = (g_replay_head + 1) % MAX_REPLAY_FRAMES;
+    if (g_replay_count < MAX_REPLAY_FRAMES) {
+        g_replay_count++;
     }
 }
 
@@ -554,7 +662,40 @@ static void desenhar_raio_visual(const RaioVisual *raio) {
 static void definir_banner(EstadoPartida *estado, const char *texto, CorRGB cor) {
     sprintf(estado->banner_texto, "%s", texto);
     estado->banner_cor = cor;
-    estado->banner_timer = 115;
+    estado->banner_timer = 110;
+}
+
+static void iniciar_provocacao(EstadoPartida *estado, int pontuador) {
+    const char *frases[6] = {
+        "RECEBA!",
+        "NA GAVETA!",
+        "FACIL DEMAIS!",
+        "SEGURA ESSA!",
+        "IMPARAVEL!",
+        "GOOOLACO!"
+    };
+    int idx;
+
+    idx = rand() % 6;
+    estado->provocacao_jogador = pontuador;
+    estado->provocacao_timer = 78;
+    sprintf(estado->provocacao_texto, "%s", frases[idx]);
+
+    if (pontuador == 1) {
+        disparar_anel_particulas(estado->particulas,
+                                 estado->j1.x + (estado->j1.largura / 2.0),
+                                 estado->j1.y + (estado->j1.altura / 2.0),
+                                 38,
+                                 4.4,
+                                 COR_PART_AMARELA);
+    } else {
+        disparar_anel_particulas(estado->particulas,
+                                 estado->j2.x + (estado->j2.largura / 2.0),
+                                 estado->j2.y + (estado->j2.altura / 2.0),
+                                 38,
+                                 4.4,
+                                 COR_PART_AMARELA);
+    }
 }
 
 static void lancar_bola_no_slot(Bola *bola, int direcao_x, double offset_y) {
@@ -571,6 +712,10 @@ static void lancar_bola_no_slot(Bola *bola, int direcao_x, double offset_y) {
         bola->y = ARENA_BOTTOM - BOLA_TAM - 24.0;
     }
 
+    bola->spin = 0.0;
+    bola->especial = BOLA_ESP_NORMAL;
+    bola->fase_especial = 0;
+    bola->ultimo_rebatedor = (direcao_x > 0) ? 1 : 2;
     bola->super_ativa = 0;
     bola->dono_super = 0;
     bola->flamejante_dono = 0;
@@ -647,10 +792,6 @@ static void ativar_parede_jogador(EstadoPartida *estado, int jogador) {
     }
 }
 
-/*
- * Executa um poder especifico para o jogador 1 ou 2 (usado tanto na ativacao
- * manual quanto no modo Caos).
- */
 static void executar_efeito_poder(EstadoPartida *estado,
                                   int jogador,
                                   TipoPoder poder,
@@ -740,10 +881,10 @@ static void executar_efeito_poder(EstadoPartida *estado,
 
     if (poder == PODER_PORTAL) {
         estado->portal_timer = 420;
-        estado->portal_a_x = (JANELA_LARGURA / 2.0) - 95.0 - (PORTAL_LARG / 2.0);
-        estado->portal_a_y = ARENA_TOP + 54.0 + (double)(rand() % 65);
-        estado->portal_b_x = (JANELA_LARGURA / 2.0) + 95.0 - (PORTAL_LARG / 2.0);
-        estado->portal_b_y = ARENA_BOTTOM - 54.0 - PORTAL_ALT - (double)(rand() % 65);
+        estado->portal_a_x = (JANELA_LARGURA / 2.0) - 115.0 - (PORTAL_LARG / 2.0);
+        estado->portal_a_y = ARENA_TOP + 48.0 + (double)(rand() % 55);
+        estado->portal_b_x = (JANELA_LARGURA / 2.0) + 115.0 - (PORTAL_LARG / 2.0);
+        estado->portal_b_y = ARENA_BOTTOM - 48.0 - PORTAL_ALT - (double)(rand() % 55);
 
         disparar_anel_particulas(estado->particulas,
                                  estado->portal_a_x + (PORTAL_LARG / 2.0),
@@ -819,6 +960,8 @@ static void executar_efeito_poder(EstadoPartida *estado,
         angulo = ((double)((rand() % 30) - 15)) * 3.14159265 / 180.0;
         b->super_ativa = 1;
         b->dono_super = jogador;
+        b->ultimo_rebatedor = jogador;
+        b->spin = 0.0;
         b->velocidade = BOLA_VEL_SUPER;
         b->vx = (double)dir_inimigo * b->velocidade * cos(angulo);
         b->vy = b->velocidade * sin(angulo);
@@ -858,6 +1001,10 @@ static void executar_efeito_poder(EstadoPartida *estado,
         b_extra->ativa = 1;
         b_extra->x = b->x;
         b_extra->y = b->y;
+        b_extra->spin = 0.0;
+        b_extra->especial = BOLA_ESP_NORMAL;
+        b_extra->fase_especial = 0;
+        b_extra->ultimo_rebatedor = jogador;
         b_extra->super_ativa = 0;
         b_extra->dono_super = 0;
         b_extra->flamejante_dono = 0;
@@ -920,6 +1067,7 @@ static void executar_efeito_poder(EstadoPartida *estado,
             angulo = -ANGULO_MAX_RAD;
         }
 
+        b->ultimo_rebatedor = jogador;
         b->velocidade += 2.6;
         if (b->velocidade > 15.2) {
             b->velocidade = 15.2;
@@ -945,6 +1093,7 @@ static void executar_efeito_poder(EstadoPartida *estado,
 
     if (poder == PODER_BOLA_FLAMEJANTE) {
         b->flamejante_dono = jogador;
+        b->ultimo_rebatedor = jogador;
         if ((jogador == 1 && b->vx < 0.0) || (jogador == 2 && b->vx > 0.0)) {
             b->vx = -b->vx;
         }
@@ -1017,9 +1166,164 @@ static void acionar_poder_jogador(EstadoPartida *estado, int jogador) {
     }
 }
 
+static void inicializar_obstaculos(EstadoPartida *estado) {
+    int i;
+
+    for (i = 0; i < MAX_OBSTACULOS; i++) {
+        estado->obstaculos[i].ativo = 0;
+        estado->obstaculos[i].flash = 0;
+    }
+
+    if (!estado->obstaculos_habilitados) {
+        return;
+    }
+
+    /* Dois blocos centrais escalonados no meio da arena */
+    estado->obstaculos[0].ativo = 1;
+    estado->obstaculos[0].x = (JANELA_LARGURA / 2.0) - 54.0;
+    estado->obstaculos[0].y = 148.0;
+    estado->obstaculos[0].largura = 14.0;
+    estado->obstaculos[0].altura = 64.0;
+    estado->obstaculos[0].vy = 1.15;
+
+    estado->obstaculos[1].ativo = 1;
+    estado->obstaculos[1].x = (JANELA_LARGURA / 2.0) + 40.0;
+    estado->obstaculos[1].y = 328.0;
+    estado->obstaculos[1].largura = 14.0;
+    estado->obstaculos[1].altura = 64.0;
+    estado->obstaculos[1].vy = -1.15;
+}
+
+static void gerar_item_aleatorio(EstadoPartida *estado) {
+    int i;
+    ItemCampo *slot;
+
+    if (estado->regra == REGRA_SEM_HABILIDADES) {
+        return;
+    }
+
+    slot = NULL;
+    for (i = 0; i < MAX_ITENS; i++) {
+        if (!estado->itens[i].ativo) {
+            slot = &estado->itens[i];
+            break;
+        }
+    }
+    if (slot == NULL) {
+        return;
+    }
+
+    slot->ativo = 1;
+    slot->tipo = (TipoItemCampo)(rand() % 5);
+    slot->tamanho = 24.0;
+    slot->x = (JANELA_LARGURA / 2.0) - 130.0 + (double)(rand() % 236);
+    slot->y = ARENA_TOP + 56.0 + (double)(rand() % (ARENA_BOTTOM - ARENA_TOP - 136));
+    slot->timer_vida = 660;
+
+    disparar_anel_particulas(estado->particulas,
+                             slot->x + (slot->tamanho / 2.0),
+                             slot->y + (slot->tamanho / 2.0),
+                             22,
+                             3.4,
+                             COR_PART_AMARELA);
+}
+
+static void aplicar_item_coletado(EstadoPartida *estado,
+                                  Bola *b,
+                                  ItemCampo *item) {
+    int coletor;
+    Bola *b_extra;
+    int i;
+    double angulo;
+    char msg[72];
+    CorRGB cor_coletor;
+
+    coletor = (b->ultimo_rebatedor == 2) ? 2 : 1;
+    cor_coletor = (coletor == 1) ? estado->j1.cor_nucleo : estado->j2.cor_nucleo;
+
+    disparar_anel_particulas(estado->particulas,
+                             item->x + (item->tamanho / 2.0),
+                             item->y + (item->tamanho / 2.0),
+                             42,
+                             4.8,
+                             cor_coletor);
+
+    if (item->tipo == ITEM_RAQUETE_GRANDE) {
+        if (coletor == 1) {
+            estado->timer_gigante_j1 = 420;
+        } else {
+            estado->timer_gigante_j2 = 420;
+        }
+        sprintf(msg, "ITEM J%d: RAQUETE GIGANTE!", coletor);
+        definir_banner(estado, msg, cor_coletor);
+    } else if (item->tipo == ITEM_CARGA_PODER) {
+        if (coletor == 1 && estado->poder_j1 != PODER_NENHUM) {
+            estado->poder_pronto_j1 = 1;
+            sprintf(msg, "ITEM J1: PODER CARREGADO [E/D]!");
+        } else if (coletor == 2 && estado->poder_j2 != PODER_NENHUM) {
+            estado->poder_pronto_j2 = 1;
+            sprintf(msg, "ITEM J2: PODER CARREGADO!");
+        } else {
+            b->velocidade += 1.8;
+            sprintf(msg, "ITEM J%d: IMPULSO DE ENERGIA!", coletor);
+        }
+        definir_banner(estado, msg, COR_PART_AMARELA);
+    } else if (item->tipo == ITEM_ESCUDO_RAPIDO) {
+        if (coletor == 1) {
+            estado->escudo_ativo_j1 = 1;
+        } else {
+            estado->escudo_ativo_j2 = 1;
+        }
+        sprintf(msg, "ITEM J%d: ESCUDO TEMPORARIO!", coletor);
+        definir_banner(estado, msg, COR_PART_CIANO);
+    } else if (item->tipo == ITEM_BOLA_EXTRA) {
+        b_extra = NULL;
+        for (i = 0; i < MAX_BOLAS; i++) {
+            if (!estado->bolas[i].ativa) {
+                b_extra = &estado->bolas[i];
+                break;
+            }
+        }
+        if (b_extra != NULL) {
+            b_extra->ativa = 1;
+            b_extra->x = b->x;
+            b_extra->y = b->y;
+            b_extra->spin = 0.0;
+            b_extra->especial = BOLA_ESP_NORMAL;
+            b_extra->fase_especial = 0;
+            b_extra->ultimo_rebatedor = coletor;
+            b_extra->super_ativa = 0;
+            b_extra->dono_super = 0;
+            b_extra->flamejante_dono = 0;
+            b_extra->timer_invisivel = 0;
+            b_extra->cooldown_portal = 0;
+            b_extra->velocidade = 8.4;
+            angulo = 0.35;
+            b_extra->vx = ((coletor == 1) ? 1.0 : -1.0) * b_extra->velocidade * cos(angulo);
+            b_extra->vy = ((b->vy >= 0.0) ? -1.0 : 1.0) * b_extra->velocidade * sin(angulo);
+            for (i = 0; i < RASTRO_MAX; i++) {
+                b_extra->rastro_x[i] = b_extra->x;
+                b_extra->rastro_y[i] = b_extra->y;
+            }
+            sprintf(msg, "ITEM J%d: BOLA EXTRA!", coletor);
+            definir_banner(estado, msg, COR_PART_VERDE);
+        }
+    } else {
+        b->velocidade += 2.2;
+        if (b->velocidade > BOLA_VEL_MAX) {
+            b->velocidade = BOLA_VEL_MAX;
+        }
+        sprintf(msg, "ITEM J%d: TURBO NA BOLA!", coletor);
+        definir_banner(estado, msg, COR_SUPER_FOGO);
+    }
+
+    item->ativo = 0;
+}
+
 static void inicializar_partida(EstadoPartida *estado,
                                 ModoJogo modo,
                                 RegraPartida regra,
+                                int obstaculos_habilitados,
                                 int meta_override,
                                 const char *nome_j1,
                                 const char *nome_j2,
@@ -1033,6 +1337,7 @@ static void inicializar_partida(EstadoPartida *estado,
 
     estado->modo = modo;
     estado->regra = regra;
+    estado->obstaculos_habilitados = obstaculos_habilitados;
     estado->idx_cor_j1 = idx_cor_j1;
     estado->idx_cor_j2 = idx_cor_j2;
     estado->idx_cor_bola = idx_cor_bola;
@@ -1073,6 +1378,9 @@ static void inicializar_partida(EstadoPartida *estado,
     estado->pontos_j2 = 0;
     estado->sequencia_j1 = 0;
     estado->sequencia_j2 = 0;
+    estado->combo_j1 = 0;
+    estado->combo_j2 = 0;
+    estado->maior_combo = 0;
     estado->poder_pronto_j1 = 0;
     estado->poder_pronto_j2 = 0;
     estado->rally_atual = 0;
@@ -1083,6 +1391,8 @@ static void inicializar_partida(EstadoPartida *estado,
     estado->tempo_decorrido_ms = 0;
     estado->flash_j1 = 0;
     estado->flash_j2 = 0;
+    estado->vel_y_j1 = 0.0;
+    estado->vel_y_j2 = 0.0;
     estado->escudo_ativo_j1 = 0;
     estado->escudo_ativo_j2 = 0;
     estado->escudo_usado_j1 = 0;
@@ -1095,9 +1405,15 @@ static void inicializar_partida(EstadoPartida *estado,
     estado->portal_b_y = 0.0;
     estado->timer_encolher_j1 = 0;
     estado->timer_encolher_j2 = 0;
+    estado->timer_gigante_j1 = 0;
+    estado->timer_gigante_j2 = 0;
     estado->timer_ima_j1 = 0;
     estado->timer_ima_j2 = 0;
     estado->timer_caos = 180;
+    estado->timer_spawn_item = 260;
+    estado->provocacao_timer = 0;
+    estado->provocacao_jogador = 0;
+    estado->provocacao_texto[0] = '\0';
     estado->raio_fx.timer = 0;
     estado->banner_timer = 0;
     estado->banner_cor = COR_PART_AMARELA;
@@ -1126,6 +1442,11 @@ static void inicializar_partida(EstadoPartida *estado,
     estado->parede_j2.vida = 0;
     estado->parede_j2.flash = 0;
 
+    inicializar_obstaculos(estado);
+    for (i = 0; i < MAX_ITENS; i++) {
+        estado->itens[i].ativo = 0;
+    }
+
     inicializar_estrelas(estado->estrelas);
     for (i = 0; i < MAX_PARTICULAS; i++) {
         estado->particulas[i].vida = 0;
@@ -1134,6 +1455,8 @@ static void inicializar_partida(EstadoPartida *estado,
     for (i = 0; i < MAX_BOLAS; i++) {
         estado->bolas[i].ativa = 0;
     }
+
+    limpar_replay();
 
     if (regra == REGRA_BOLA_MULTIPLA) {
         lancar_bola_no_slot(&estado->bolas[0], 1, -70.0);
@@ -1189,6 +1512,72 @@ static void desenhar_parede(const Parede *parede, CorRGB cor_nucleo, CorRGB cor_
         meio = (ph / 2) - 6;
         tela_desenhar_bloco_brilho(px, py, pw, meio, nucleo_atual, brilho_atual, 2);
         tela_desenhar_bloco_brilho(px, py + meio + 12, pw, meio, nucleo_atual, brilho_atual, 2);
+    }
+}
+
+static void desenhar_obstaculos_e_itens(const EstadoPartida *estado) {
+    int i;
+    int ox;
+    int oy;
+    int ow;
+    int oh;
+    CorRGB n_cor;
+    CorRGB b_cor;
+    const char *sigla;
+
+    /* Obstaculos centrais */
+    for (i = 0; i < MAX_OBSTACULOS; i++) {
+        if (!estado->obstaculos[i].ativo) {
+            continue;
+        }
+        ox = (int)(estado->obstaculos[i].x + 0.5);
+        oy = (int)(estado->obstaculos[i].y + 0.5);
+        ow = (int)(estado->obstaculos[i].largura + 0.5);
+        oh = (int)(estado->obstaculos[i].altura + 0.5);
+
+        if (estado->obstaculos[i].flash > 0) {
+            n_cor = COR_BORDA_BRANCA;
+            b_cor = COR_PART_AMARELA;
+        } else {
+            n_cor = COR_OBSTACULO_NUCLEO;
+            b_cor = COR_OBSTACULO_BRILHO;
+        }
+        tela_desenhar_bloco_brilho(ox, oy, ow, oh, n_cor, b_cor, 3);
+    }
+
+    /* Power-ups colecionaveis na arena */
+    for (i = 0; i < MAX_ITENS; i++) {
+        if (!estado->itens[i].ativo) {
+            continue;
+        }
+        ox = (int)(estado->itens[i].x + 0.5);
+        oy = (int)(estado->itens[i].y + 0.5);
+        ow = (int)(estado->itens[i].tamanho + 0.5);
+
+        if (estado->itens[i].tipo == ITEM_RAQUETE_GRANDE) {
+            n_cor = COR_PART_VERDE;
+            b_cor = CRIAR_COR(18, 95, 50);
+            sigla = "+R";
+        } else if (estado->itens[i].tipo == ITEM_CARGA_PODER) {
+            n_cor = COR_PART_AMARELA;
+            b_cor = CRIAR_COR(110, 95, 12);
+            sigla = "PW";
+        } else if (estado->itens[i].tipo == ITEM_ESCUDO_RAPIDO) {
+            n_cor = COR_PART_CIANO;
+            b_cor = CRIAR_COR(18, 90, 120);
+            sigla = "ES";
+        } else if (estado->itens[i].tipo == ITEM_BOLA_EXTRA) {
+            n_cor = COR_PART_ROXA;
+            b_cor = CRIAR_COR(90, 25, 125);
+            sigla = "2X";
+        } else {
+            n_cor = COR_SUPER_FOGO;
+            b_cor = CRIAR_COR(125, 42, 10);
+            sigla = ">>";
+        }
+
+        tela_desenhar_bloco_brilho(ox, oy, ow, ow, COR_CARTAO_FUNDO, n_cor, 3);
+        tela_desenhar_texto_px(ox, oy, ow, ow, sigla, 12, FW_BOLD, n_cor, 0);
     }
 }
 
@@ -1248,10 +1637,16 @@ static void desenhar_cena_partida(const EstadoPartida *estado) {
     int tam_rastro;
     int vel_pct;
     int centro_x;
+    int mult1;
+    int mult2;
+    int bx_prov;
+    int by_prov;
     double max_vel;
     char hud_rodape[128];
     char status_j1[80];
     char status_j2[80];
+    char combo_str1[48];
+    char combo_str2[48];
     char texto_tempo[24];
     Raquete r1_temp;
     Raquete r2_temp;
@@ -1305,7 +1700,42 @@ static void desenhar_cena_partida(const EstadoPartida *estado) {
         tela_desenhar_placar_gigante(estado->pontos_j1, estado->pontos_j2);
     }
 
-    /* Indicador de poder e tecla de ativacao abaixo do placar */
+    /* Indicador de Combo e Multiplicador */
+    mult1 = 1 + (estado->combo_j1 / 3);
+    if (mult1 > 5) {
+        mult1 = 5;
+    }
+    mult2 = 1 + (estado->combo_j2 / 3);
+    if (mult2 > 5) {
+        mult2 = 5;
+    }
+
+    if (estado->combo_j1 >= 2) {
+        sprintf(combo_str1, "COMBO %d (%dx)", estado->combo_j1, mult1);
+        tela_desenhar_texto_px(centro_x - 280,
+                               44,
+                               140,
+                               22,
+                               combo_str1,
+                               14,
+                               FW_BOLD,
+                               (mult1 >= 2) ? COR_PART_AMARELA : COR_PART_CIANO,
+                               1);
+    }
+    if (estado->combo_j2 >= 2) {
+        sprintf(combo_str2, "COMBO %d (%dx)", estado->combo_j2, mult2);
+        tela_desenhar_texto_px(centro_x + 140,
+                               44,
+                               140,
+                               22,
+                               combo_str2,
+                               14,
+                               FW_BOLD,
+                               (mult2 >= 2) ? COR_PART_AMARELA : COR_PART_CIANO,
+                               -1);
+    }
+
+    /* Indicador de poder abaixo do placar */
     if (estado->regra == REGRA_SEM_HABILIDADES) {
         sprintf(status_j1, "%s: PURO", estado->nome_j1);
         sprintf(status_j2, "%s: PURO", estado->nome_j2);
@@ -1408,6 +1838,9 @@ static void desenhar_cena_partida(const EstadoPartida *estado) {
     /* Portais espaciais ativos */
     desenhar_portais(estado);
 
+    /* Obstaculos e Power-ups */
+    desenhar_obstaculos_e_itens(estado);
+
     /* Paredes protetoras */
     desenhar_parede(&estado->parede_j1, estado->j1.cor_nucleo, estado->j1.cor_brilho);
     desenhar_parede(&estado->parede_j2, estado->j2.cor_nucleo, estado->j2.cor_brilho);
@@ -1434,10 +1867,21 @@ static void desenhar_cena_partida(const EstadoPartida *estado) {
         if (b->timer_invisivel > 0) {
             continue;
         }
+        if (b->especial == BOLA_ESP_FANTASMA && (b->fase_especial % 46) < 16) {
+            continue;
+        }
 
         limite_rastro = (b->super_ativa || b->flamejante_dono != 0) ? RASTRO_MAX : 8;
         if (b->super_ativa || b->flamejante_dono != 0) {
             cor_rastro = COR_SUPER_FOGO;
+        } else if (b->especial == BOLA_ESP_ZIGZAG) {
+            cor_rastro = CRIAR_COR(22, 115, 58);
+        } else if (b->especial == BOLA_ESP_TURBO) {
+            cor_rastro = CRIAR_COR(135, 55, 14);
+        } else if (b->especial == BOLA_ESP_FANTASMA) {
+            cor_rastro = COR_PORTAL_B_BRILHO;
+        } else if (fabs(b->spin) > 0.25) {
+            cor_rastro = COR_PORTAL_A_BRILHO;
         } else if (estado->timer_tempo_lento > 0) {
             cor_rastro = COR_PORTAL_A_BRILHO;
         } else {
@@ -1464,6 +1908,22 @@ static void desenhar_cena_partida(const EstadoPartida *estado) {
             cor_bola_n = COR_SUPER_NUCLEO;
             cor_bola_b = (b->dono_super == 1) ? COR_SUPER_CIANO : COR_SUPER_FOGO;
             raio_bola = 6;
+        } else if (b->especial == BOLA_ESP_ZIGZAG) {
+            cor_bola_n = COR_PART_VERDE;
+            cor_bola_b = COR_PART_AMARELA;
+            raio_bola = 5;
+        } else if (b->especial == BOLA_ESP_TURBO) {
+            cor_bola_n = COR_BORDA_BRANCA;
+            cor_bola_b = COR_SUPER_FOGO;
+            raio_bola = 5;
+        } else if (b->especial == BOLA_ESP_FANTASMA) {
+            cor_bola_n = COR_PART_ROXA;
+            cor_bola_b = COR_PART_CIANO;
+            raio_bola = 5;
+        } else if (fabs(b->spin) > 0.25) {
+            cor_bola_n = PALETA_CORES[estado->idx_cor_bola].nucleo;
+            cor_bola_b = COR_PART_CIANO;
+            raio_bola = 5;
         } else if (estado->timer_tempo_lento > 0) {
             cor_bola_n = PALETA_CORES[estado->idx_cor_bola].nucleo;
             cor_bola_b = COR_PART_CIANO;
@@ -1483,11 +1943,15 @@ static void desenhar_cena_partida(const EstadoPartida *estado) {
                                    raio_bola);
     }
 
-    /* Raquetes com clarao branco no momento da rebatida */
+    /* Raquetes com clarao branco e animacao comemorativa de provocacao */
     r1_temp = estado->j1;
     if (estado->flash_j1 > 0) {
         r1_temp.cor_nucleo = COR_BORDA_BRANCA;
         r1_temp.cor_brilho = estado->j1.cor_nucleo;
+    }
+    if (estado->provocacao_timer > 0 && estado->provocacao_jogador == 1) {
+        r1_temp.x += ((estado->provocacao_timer / 4) % 2 == 0) ? 4.0 : 0.0;
+        r1_temp.cor_brilho = COR_PART_AMARELA;
     }
     tela_desenhar_raquete(&r1_temp);
 
@@ -1496,7 +1960,29 @@ static void desenhar_cena_partida(const EstadoPartida *estado) {
         r2_temp.cor_nucleo = COR_BORDA_BRANCA;
         r2_temp.cor_brilho = estado->j2.cor_nucleo;
     }
+    if (estado->provocacao_timer > 0 && estado->provocacao_jogador == 2) {
+        r2_temp.x -= ((estado->provocacao_timer / 4) % 2 == 0) ? 4.0 : 0.0;
+        r2_temp.cor_brilho = COR_PART_AMARELA;
+    }
     tela_desenhar_raquete(&r2_temp);
+
+    /* Balao de Provocacao ao marcar gol */
+    if (estado->provocacao_timer > 0) {
+        if (estado->provocacao_jogador == 1) {
+            bx_prov = (int)(r1_temp.x + r1_temp.largura + 14.0);
+            by_prov = (int)(r1_temp.y + (r1_temp.altura / 2.0) - 16.0);
+        } else {
+            bx_prov = (int)(r2_temp.x - 144.0);
+            by_prov = (int)(r2_temp.y + (r2_temp.altura / 2.0) - 16.0);
+        }
+        if (by_prov < ARENA_TOP + 20) {
+            by_prov = ARENA_TOP + 20;
+        } else if (by_prov > ARENA_BOTTOM - 52) {
+            by_prov = ARENA_BOTTOM - 52;
+        }
+        tela_desenhar_bloco_brilho(bx_prov, by_prov, 130, 30, COR_CARTAO_FUNDO, COR_PART_AMARELA, 2);
+        tela_desenhar_texto_px(bx_prov, by_prov, 130, 30, estado->provocacao_texto, 14, FW_BOLD, COR_PART_AMARELA, 0);
+    }
 
     /* HUD discreto no rodape */
     if (estado->timer_tempo_lento > 0) {
@@ -1534,9 +2020,123 @@ static void desenhar_cena_partida(const EstadoPartida *estado) {
                            0);
 }
 
+/*
+ * Exibe o Replay em camera lenta dos ultimos ~2,3 segundos antes do gol.
+ */
+static void exibir_replay(Tela *tela, const EstadoPartida *estado) {
+    int total;
+    int inicio_idx;
+    int passo;
+    int idx;
+    int b_idx;
+    int i;
+    const FrameReplay *f;
+    Raquete r1_rep;
+    Raquete r2_rep;
+    CorRGB cor_b_n;
+    CorRGB cor_b_b;
+
+    if (g_replay_count < 35) {
+        return;
+    }
+
+    total = g_replay_count;
+    inicio_idx = (g_replay_head - total + MAX_REPLAY_FRAMES) % MAX_REPLAY_FRAMES;
+
+    r1_rep = estado->j1;
+    r2_rep = estado->j2;
+    limpar_pulsos_teclado();
+
+    for (passo = 0; passo < total; passo += 2) {
+        if (!tela_processar_eventos(tela)) {
+            return;
+        }
+        if (capturar_pulso_vk(TECLA_ESPACO) || capturar_pulso_vk(TECLA_ENTER) || capturar_pulso_vk(TECLA_ESC)) {
+            break;
+        }
+
+        idx = (inicio_idx + passo) % MAX_REPLAY_FRAMES;
+        f = &g_replay_buffer[idx];
+
+        tela_limpar(COR_FUNDO_ESCURO);
+        for (i = 0; i < MAX_ESTRELAS; i++) {
+            tela_desenhar_retangulo_px(estado->estrelas[i].x,
+                                       estado->estrelas[i].y,
+                                       estado->estrelas[i].tam,
+                                       estado->estrelas[i].tam,
+                                       estado->estrelas[i].cor);
+        }
+
+        tela_desenhar_retangulo_px(0, ARENA_TOP, FAIXA_LATERAL_LARG, ARENA_BOTTOM - ARENA_TOP, COR_FAIXA_ESQ);
+        tela_desenhar_retangulo_px(ARENA_RIGHT, ARENA_TOP, FAIXA_LATERAL_LARG, ARENA_BOTTOM - ARENA_TOP, COR_FAIXA_DIR);
+        tela_desenhar_retangulo_px(0, 0, JANELA_LARGURA, BORDA_H_ALTURA, COR_BORDA_BRANCA);
+        tela_desenhar_retangulo_px(0, ARENA_BOTTOM, JANELA_LARGURA, BORDA_H_ALTURA, COR_BORDA_BRANCA);
+        tela_desenhar_linha_tracejada_v(JANELA_LARGURA / 2, ARENA_TOP + 8, ARENA_BOTTOM - 8, 4, 24, 18, COR_BORDA_BRANCA);
+
+        tela_desenhar_placar_gigante(f->pontos_j1, f->pontos_j2);
+
+        r1_rep.y = (double)f->j1_y;
+        r1_rep.altura = (double)f->j1_alt;
+        r2_rep.y = (double)f->j2_y;
+        r2_rep.altura = (double)f->j2_alt;
+        tela_desenhar_raquete(&r1_rep);
+        tela_desenhar_raquete(&r2_rep);
+
+        for (b_idx = 0; b_idx < MAX_BOLAS; b_idx++) {
+            if (!f->bola_ativa[b_idx]) {
+                continue;
+            }
+            if (f->bola_super[b_idx]) {
+                cor_b_n = COR_SUPER_NUCLEO;
+                cor_b_b = COR_SUPER_FOGO;
+            } else if (f->bola_esp[b_idx] == BOLA_ESP_ZIGZAG) {
+                cor_b_n = COR_PART_VERDE;
+                cor_b_b = COR_PART_AMARELA;
+            } else if (f->bola_esp[b_idx] == BOLA_ESP_TURBO) {
+                cor_b_n = COR_BORDA_BRANCA;
+                cor_b_b = COR_SUPER_FOGO;
+            } else {
+                cor_b_n = PALETA_CORES[estado->idx_cor_bola].nucleo;
+                cor_b_b = PALETA_CORES[estado->idx_cor_bola].brilho;
+            }
+            tela_desenhar_bloco_brilho((int)(f->bola_x[b_idx] + 0.5),
+                                       (int)(f->bola_y[b_idx] + 0.5),
+                                       (int)BOLA_TAM,
+                                       (int)BOLA_TAM,
+                                       cor_b_n,
+                                       cor_b_b,
+                                       4);
+        }
+
+        /* Tarja de Replay piscando no canto superior esquerdo */
+        if (((passo / 8) % 2) == 0) {
+            tela_desenhar_bloco_brilho(34, 24, 190, 32, CRIAR_COR(45, 12, 18), COR_PART_ROSA, 2);
+            tela_desenhar_texto_px(34, 24, 190, 32, "●  REPLAY", 16, FW_BOLD, COR_BORDA_BRANCA, 0);
+        }
+
+        tela_desenhar_texto_px(0,
+                               ARENA_BOTTOM - 28,
+                               JANELA_LARGURA,
+                               22,
+                               "REPLAY DA JOGADA (CAMERA LENTA)   |   [ESPACO] PULAR",
+                               14,
+                               FW_BOLD,
+                               COR_PART_AMARELA,
+                               0);
+
+        tela_renderizar();
+        tela_aguardar_ms(28);
+    }
+
+    limpar_replay();
+    limpar_pulsos_teclado();
+}
+
 static void aplicar_rebote_raquete(EstadoPartida *estado,
                                    Bola *b,
                                    const Raquete *raquete,
+                                   double vel_y_raquete,
+                                   int rebatedor,
                                    int nova_dir_x) {
     double centro_raq;
     double centro_bola;
@@ -1546,6 +2146,7 @@ static void aplicar_rebote_raquete(EstadoPartida *estado,
     double inc_vel;
     int vel_pct;
     int era_super;
+    int combo_atual;
 
     centro_raq = raquete->y + (raquete->altura / 2.0);
     centro_bola = b->y + (BOLA_TAM / 2.0);
@@ -1555,6 +2156,47 @@ static void aplicar_rebote_raquete(EstadoPartida *estado,
         rel = -1.0;
     } else if (rel > 1.0) {
         rel = 1.0;
+    }
+
+    /* Aplica efeito de curva (spin) baseado no ponto de impacto e movimento da raquete */
+    b->spin = (rel * 0.72) + (vel_y_raquete * 0.045);
+    if (b->spin > 1.0) {
+        b->spin = 1.0;
+    } else if (b->spin < -1.0) {
+        b->spin = -1.0;
+    }
+
+    b->ultimo_rebatedor = rebatedor;
+
+    /* Atualiza sistema de combos do rebatedor */
+    if (rebatedor == 1) {
+        estado->combo_j1++;
+        combo_atual = estado->combo_j1;
+        if (combo_atual > estado->maior_combo) {
+            estado->maior_combo = combo_atual;
+        }
+        if (estado->regra != REGRA_SEM_HABILIDADES &&
+            combo_atual > 0 &&
+            (combo_atual % 4 == 0) &&
+            estado->poder_j1 != PODER_NENHUM &&
+            !estado->poder_pronto_j1) {
+            estado->poder_pronto_j1 = 1;
+            definir_banner(estado, "COMBO 4X: PODER J1 CARREGADO [E/D]!", COR_PART_AMARELA);
+        }
+    } else {
+        estado->combo_j2++;
+        combo_atual = estado->combo_j2;
+        if (combo_atual > estado->maior_combo) {
+            estado->maior_combo = combo_atual;
+        }
+        if (estado->regra != REGRA_SEM_HABILIDADES &&
+            combo_atual > 0 &&
+            (combo_atual % 4 == 0) &&
+            estado->poder_j2 != PODER_NENHUM &&
+            !estado->poder_pronto_j2) {
+            estado->poder_pronto_j2 = 1;
+            definir_banner(estado, "COMBO 4X: PODER J2 CARREGADO!", COR_PART_AMARELA);
+        }
     }
 
     teto_vel = (estado->regra == REGRA_INFINITO) ? BOLA_VEL_INFINITO_MAX : BOLA_VEL_MAX;
@@ -1581,6 +2223,25 @@ static void aplicar_rebote_raquete(EstadoPartida *estado,
         estado->maior_rally = estado->rally_atual;
     }
 
+    /* Transformacao aleatoria em Bola Especial durante ralis disputados */
+    if (estado->regra != REGRA_SEM_HABILIDADES &&
+        b->especial == BOLA_ESP_NORMAL &&
+        !b->super_ativa &&
+        estado->rally_atual >= 3 &&
+        (rand() % 4 == 0)) {
+        int sorteio;
+        sorteio = 1 + (rand() % 3);
+        b->especial = (TipoBolaEspecial)sorteio;
+        b->fase_especial = 0;
+        if (b->especial == BOLA_ESP_ZIGZAG) {
+            definir_banner(estado, "BOLA ESPECIAL: ZIGUE-ZAGUE!", COR_PART_VERDE);
+        } else if (b->especial == BOLA_ESP_TURBO) {
+            definir_banner(estado, "BOLA ESPECIAL: TURBO!", COR_SUPER_FOGO);
+        } else {
+            definir_banner(estado, "BOLA ESPECIAL: FANTASMA!", COR_PART_ROXA);
+        }
+    }
+
     vel_pct = (int)((b->velocidade / BOLA_VEL_INICIAL) * 100.0 + 0.5);
     if (vel_pct > estado->maior_vel_pct) {
         estado->maior_vel_pct = vel_pct;
@@ -1600,6 +2261,7 @@ static void atualizar_cpu(EstadoPartida *estado) {
     double vel_cpu;
     double ativar_x;
     double maior_x;
+    double y_antes;
     const Bola *alvo_bola;
     int i;
 
@@ -1636,13 +2298,14 @@ static void atualizar_cpu(EstadoPartida *estado) {
         alvo_y = JANELA_ALTURA / 2.0;
     }
 
+    y_antes = estado->j2.y;
     if (alvo_y < centro_cpu - 6.0) {
         tela_mover_raquete(&estado->j2, -vel_cpu, ARENA_TOP, ARENA_BOTTOM);
     } else if (alvo_y > centro_cpu + 6.0) {
         tela_mover_raquete(&estado->j2, vel_cpu, ARENA_TOP, ARENA_BOTTOM);
     }
+    estado->vel_y_j2 = estado->j2.y - y_antes;
 
-    /* CPU aciona o poder carregado no momento tatico */
     if (estado->poder_pronto_j2 && estado->regra != REGRA_SEM_HABILIDADES) {
         if (estado->poder_j2 == PODER_PAREDE ||
             estado->poder_j2 == PODER_ESCUDO ||
@@ -1711,11 +2374,80 @@ static void processar_colisao_parede(EstadoPartida *estado,
     }
 }
 
-static void registrar_ponto(EstadoPartida *estado, int pontuador, double y_gol) {
+static void resolver_colisao_obstaculo(EstadoPartida *estado, Bola *b, Obstaculo *obs) {
+    double overlap_esq;
+    double overlap_dir;
+    double overlap_top;
+    double overlap_bot;
+    double min_x;
+    double min_y;
+
+    overlap_esq = (b->x + BOLA_TAM) - obs->x;
+    overlap_dir = (obs->x + obs->largura) - b->x;
+    overlap_top = (b->y + BOLA_TAM) - obs->y;
+    overlap_bot = (obs->y + obs->altura) - b->y;
+
+    min_x = (overlap_esq < overlap_dir) ? overlap_esq : overlap_dir;
+    min_y = (overlap_top < overlap_bot) ? overlap_top : overlap_bot;
+
+    if (min_x < min_y) {
+        if (overlap_esq < overlap_dir) {
+            b->x = obs->x - BOLA_TAM;
+            b->vx = -fabs(b->vx);
+        } else {
+            b->x = obs->x + obs->largura;
+            b->vx = fabs(b->vx);
+        }
+        b->vy += ((double)((rand() % 20) - 10)) * 0.12;
+    } else {
+        if (overlap_top < overlap_bot) {
+            b->y = obs->y - BOLA_TAM;
+            b->vy = -fabs(b->vy);
+        } else {
+            b->y = obs->y + obs->altura;
+            b->vy = fabs(b->vy);
+        }
+    }
+
+    obs->flash = 7;
+    disparar_anel_particulas(estado->particulas,
+                             b->x + (BOLA_TAM / 2.0),
+                             b->y + (BOLA_TAM / 2.0),
+                             26,
+                             4.2,
+                             COR_OBSTACULO_NUCLEO);
+}
+
+static int partida_terminou(const EstadoPartida *estado) {
+    if (estado->regra == REGRA_SOBREVIVENCIA) {
+        if (estado->modo == MODO_2_JOGADORES) {
+            return (estado->pontos_j1 >= 1 || estado->pontos_j2 >= 1);
+        }
+        return (estado->pontos_j2 >= 1);
+    }
+
+    return (estado->pontos_j1 >= estado->meta_pontos ||
+            estado->pontos_j2 >= estado->meta_pontos);
+}
+
+static void registrar_ponto(EstadoPartida *estado,
+                            const Bola *bola_gol,
+                            int pontuador,
+                            double y_gol,
+                            int *solicitar_replay) {
+    int jogada_destaque;
+
+    jogada_destaque = (estado->rally_atual >= 3 ||
+                       bola_gol->super_ativa ||
+                       bola_gol->especial != BOLA_ESP_NORMAL ||
+                       estado->combo_j1 >= 3 ||
+                       estado->combo_j2 >= 3);
+
     if (pontuador == 2) {
         estado->pontos_j2++;
         estado->sequencia_j2++;
         estado->sequencia_j1 = 0;
+        estado->combo_j1 = 0;
         estado->rally_atual = 0;
 
         disparar_anel_particulas(estado->particulas,
@@ -1724,6 +2456,8 @@ static void registrar_ponto(EstadoPartida *estado, int pontuador, double y_gol) 
                                  64,
                                  6.2,
                                  estado->j2.cor_nucleo);
+
+        iniciar_provocacao(estado, 2);
 
         if (estado->regra != REGRA_SEM_HABILIDADES &&
             estado->regra != REGRA_CAOS &&
@@ -1742,6 +2476,7 @@ static void registrar_ponto(EstadoPartida *estado, int pontuador, double y_gol) 
         estado->pontos_j1++;
         estado->sequencia_j1++;
         estado->sequencia_j2 = 0;
+        estado->combo_j2 = 0;
         estado->rally_atual = 0;
 
         disparar_anel_particulas(estado->particulas,
@@ -1750,6 +2485,8 @@ static void registrar_ponto(EstadoPartida *estado, int pontuador, double y_gol) 
                                  64,
                                  6.2,
                                  estado->j1.cor_nucleo);
+
+        iniciar_provocacao(estado, 1);
 
         if (estado->regra != REGRA_SEM_HABILIDADES &&
             estado->regra != REGRA_CAOS &&
@@ -1761,12 +2498,25 @@ static void registrar_ponto(EstadoPartida *estado, int pontuador, double y_gol) 
             definir_banner(estado, "PODER J1 PRONTO! APERTE [E] OU [D]", COR_PART_AMARELA);
         }
     }
+
+    if (jogada_destaque && solicitar_replay != NULL) {
+        *solicitar_replay = 1;
+    }
 }
 
-static void atualizar_altura_raquete_encolhida(Raquete *raquete, int timer_encolher) {
+static void atualizar_altura_raquete_dinamica(Raquete *raquete,
+                                              int timer_encolher,
+                                              int timer_gigante) {
     double alt_alvo;
 
-    alt_alvo = (timer_encolher > 0) ? RAQUETE_ALT_ENCOLHIDA : RAQUETE_ALT;
+    if (timer_encolher > 0) {
+        alt_alvo = RAQUETE_ALT_ENCOLHIDA;
+    } else if (timer_gigante > 0) {
+        alt_alvo = RAQUETE_ALT_GIGANTE;
+    } else {
+        alt_alvo = RAQUETE_ALT;
+    }
+
     if (fabs(raquete->altura - alt_alvo) > 0.1) {
         raquete->y += (raquete->altura - alt_alvo) / 2.0;
         raquete->altura = alt_alvo;
@@ -1778,19 +2528,7 @@ static void atualizar_altura_raquete_encolhida(Raquete *raquete, int timer_encol
     }
 }
 
-static int partida_terminou(const EstadoPartida *estado) {
-    if (estado->regra == REGRA_SOBREVIVENCIA) {
-        if (estado->modo == MODO_2_JOGADORES) {
-            return (estado->pontos_j1 >= 1 || estado->pontos_j2 >= 1);
-        }
-        return (estado->pontos_j2 >= 1);
-    }
-
-    return (estado->pontos_j1 >= estado->meta_pontos ||
-            estado->pontos_j2 >= estado->meta_pontos);
-}
-
-static void atualizar_bolas(EstadoPartida *estado) {
+static void atualizar_bolas(EstadoPartida *estado, int *solicitar_replay) {
     int i;
     int b_idx;
     int sub;
@@ -1808,6 +2546,7 @@ static void atualizar_bolas(EstadoPartida *estado) {
     double centro_bola;
     double puxao;
     double mag;
+    double vel_efetiva;
     TipoPoder poder_caos;
     Bola *b;
 
@@ -1826,6 +2565,9 @@ static void atualizar_bolas(EstadoPartida *estado) {
     if (estado->raio_fx.timer > 0) {
         estado->raio_fx.timer--;
     }
+    if (estado->provocacao_timer > 0) {
+        estado->provocacao_timer--;
+    }
     if (estado->banner_timer > 0) {
         estado->banner_timer--;
     }
@@ -1841,6 +2583,12 @@ static void atualizar_bolas(EstadoPartida *estado) {
     if (estado->timer_encolher_j2 > 0) {
         estado->timer_encolher_j2--;
     }
+    if (estado->timer_gigante_j1 > 0) {
+        estado->timer_gigante_j1--;
+    }
+    if (estado->timer_gigante_j2 > 0) {
+        estado->timer_gigante_j2--;
+    }
     if (estado->timer_ima_j1 > 0) {
         estado->timer_ima_j1--;
     }
@@ -1848,7 +2596,42 @@ static void atualizar_bolas(EstadoPartida *estado) {
         estado->timer_ima_j2--;
     }
 
-    /* No modo Caos, habilidades surgem constantemente na arena */
+    /* Atualiza movimento dos obstaculos */
+    for (i = 0; i < MAX_OBSTACULOS; i++) {
+        if (!estado->obstaculos[i].ativo) {
+            continue;
+        }
+        if (estado->obstaculos[i].flash > 0) {
+            estado->obstaculos[i].flash--;
+        }
+        estado->obstaculos[i].y += estado->obstaculos[i].vy;
+        if (estado->obstaculos[i].y <= ARENA_TOP + 34.0) {
+            estado->obstaculos[i].y = ARENA_TOP + 34.0;
+            estado->obstaculos[i].vy = fabs(estado->obstaculos[i].vy);
+        } else if (estado->obstaculos[i].y + estado->obstaculos[i].altura >= ARENA_BOTTOM - 34.0) {
+            estado->obstaculos[i].y = ARENA_BOTTOM - 34.0 - estado->obstaculos[i].altura;
+            estado->obstaculos[i].vy = -fabs(estado->obstaculos[i].vy);
+        }
+    }
+
+    /* Spawn periodico de Power-ups aleatorios */
+    if (estado->regra != REGRA_SEM_HABILIDADES) {
+        estado->timer_spawn_item--;
+        if (estado->timer_spawn_item <= 0) {
+            estado->timer_spawn_item = 360;
+            gerar_item_aleatorio(estado);
+        }
+    }
+    for (i = 0; i < MAX_ITENS; i++) {
+        if (estado->itens[i].ativo) {
+            estado->itens[i].timer_vida--;
+            if (estado->itens[i].timer_vida <= 0) {
+                estado->itens[i].ativo = 0;
+            }
+        }
+    }
+
+    /* No modo Caos, habilidades surgem constantemente */
     if (estado->regra == REGRA_CAOS) {
         estado->timer_caos--;
         if (estado->timer_caos <= 0) {
@@ -1858,8 +2641,8 @@ static void atualizar_bolas(EstadoPartida *estado) {
         }
     }
 
-    atualizar_altura_raquete_encolhida(&estado->j1, estado->timer_encolher_j1);
-    atualizar_altura_raquete_encolhida(&estado->j2, estado->timer_encolher_j2);
+    atualizar_altura_raquete_dinamica(&estado->j1, estado->timer_encolher_j1, estado->timer_gigante_j1);
+    atualizar_altura_raquete_dinamica(&estado->j2, estado->timer_encolher_j2, estado->timer_gigante_j2);
 
     fator_vel = (estado->timer_tempo_lento > 0) ? 0.52 : 1.0;
     ultimo_pontuador = 0;
@@ -1870,7 +2653,8 @@ static void atualizar_bolas(EstadoPartida *estado) {
             continue;
         }
 
-        /* No modo Infinito, a velocidade sobe progressivamente a cada frame */
+        b->fase_especial++;
+
         if (estado->regra == REGRA_INFINITO && b->velocidade < BOLA_VEL_INFINITO_MAX) {
             b->velocidade += 0.008;
             mag = sqrt((b->vx * b->vx) + (b->vy * b->vy));
@@ -1896,6 +2680,32 @@ static void atualizar_bolas(EstadoPartida *estado) {
                                          32,
                                          4.0,
                                          COR_PART_ROXA);
+            }
+        }
+
+        /* Efeito de curva (Spin / Magnus) durante o voo */
+        if (fabs(b->spin) > 0.05) {
+            b->vy += b->spin * 0.042 * fator_vel;
+            mag = sqrt((b->vx * b->vx) + (b->vy * b->vy));
+            if (mag > 0.1) {
+                b->vx = (b->vx / mag) * b->velocidade;
+                b->vy = (b->vy / mag) * b->velocidade;
+            }
+            b->spin *= 0.992;
+        }
+
+        /* Comportamento das Bolas Especiais */
+        vel_efetiva = fator_vel;
+        if (b->especial == BOLA_ESP_ZIGZAG) {
+            b->vy += sin((double)b->fase_especial * 0.24) * 0.48;
+            mag = sqrt((b->vx * b->vx) + (b->vy * b->vy));
+            if (mag > 0.1) {
+                b->vx = (b->vx / mag) * b->velocidade;
+                b->vy = (b->vy / mag) * b->velocidade;
+            }
+        } else if (b->especial == BOLA_ESP_TURBO) {
+            if ((b->fase_especial % 40) < 18) {
+                vel_efetiva *= 1.35;
             }
         }
 
@@ -1948,11 +2758,10 @@ static void atualizar_bolas(EstadoPartida *estado) {
                                      COR_SUPER_FOGO);
         }
 
-        /* Subpassos evitam atravessar raquetes em velocidades muito altas */
-        num_sub = (b->velocidade > 11.0) ? 2 : 1;
+        num_sub = (b->velocidade * vel_efetiva > 11.0) ? 2 : 1;
         for (sub = 0; sub < num_sub && b->ativa; sub++) {
-            b->x += (b->vx * fator_vel) / (double)num_sub;
-            b->y += (b->vy * fator_vel) / (double)num_sub;
+            b->x += (b->vx * vel_efetiva) / (double)num_sub;
+            b->y += (b->vy * vel_efetiva) / (double)num_sub;
 
             /* Quique nas bordas superior e inferior */
             if (b->y <= (double)ARENA_TOP) {
@@ -1976,6 +2785,28 @@ static void atualizar_bolas(EstadoPartida *estado) {
                                              18,
                                              3.5,
                                              PALETA_CORES[estado->idx_cor_bola].nucleo);
+                }
+            }
+
+            /* Coleta de Power-ups aleatorios no campo */
+            for (i = 0; i < MAX_ITENS; i++) {
+                if (estado->itens[i].ativo &&
+                    b->x <= estado->itens[i].x + estado->itens[i].tamanho &&
+                    b->x + BOLA_TAM >= estado->itens[i].x &&
+                    b->y + BOLA_TAM >= estado->itens[i].y &&
+                    b->y <= estado->itens[i].y + estado->itens[i].tamanho) {
+                    aplicar_item_coletado(estado, b, &estado->itens[i]);
+                }
+            }
+
+            /* Colisao com Obstaculos centrais */
+            for (i = 0; i < MAX_OBSTACULOS; i++) {
+                if (estado->obstaculos[i].ativo &&
+                    b->x <= estado->obstaculos[i].x + estado->obstaculos[i].largura &&
+                    b->x + BOLA_TAM >= estado->obstaculos[i].x &&
+                    b->y + BOLA_TAM >= estado->obstaculos[i].y &&
+                    b->y <= estado->obstaculos[i].y + estado->obstaculos[i].altura) {
+                    resolver_colisao_obstaculo(estado, b, &estado->obstaculos[i]);
                 }
             }
 
@@ -2076,7 +2907,7 @@ static void atualizar_bolas(EstadoPartida *estado) {
                 } else {
                     b->x = estado->j1.x + estado->j1.largura;
                     estado->flash_j1 = 5;
-                    aplicar_rebote_raquete(estado, b, &estado->j1, 1);
+                    aplicar_rebote_raquete(estado, b, &estado->j1, estado->vel_y_j1, 1, 1);
                     break;
                 }
             }
@@ -2100,7 +2931,7 @@ static void atualizar_bolas(EstadoPartida *estado) {
                 } else {
                     b->x = estado->j2.x - BOLA_TAM;
                     estado->flash_j2 = 5;
-                    aplicar_rebote_raquete(estado, b, &estado->j2, -1);
+                    aplicar_rebote_raquete(estado, b, &estado->j2, estado->vel_y_j2, 2, -1);
                     break;
                 }
             }
@@ -2141,10 +2972,7 @@ static void atualizar_bolas(EstadoPartida *estado) {
             if (b->x <= (double)ARENA_LEFT) {
                 b->ativa = 0;
                 ultimo_pontuador = 2;
-                registrar_ponto(estado, 2, b->y + (BOLA_TAM / 2.0));
-                if (partida_terminou(estado)) {
-                    return;
-                }
+                registrar_ponto(estado, b, 2, b->y + (BOLA_TAM / 2.0), solicitar_replay);
                 break;
             }
 
@@ -2152,10 +2980,7 @@ static void atualizar_bolas(EstadoPartida *estado) {
             if (b->x + BOLA_TAM >= (double)ARENA_RIGHT) {
                 b->ativa = 0;
                 ultimo_pontuador = 1;
-                registrar_ponto(estado, 1, b->y + (BOLA_TAM / 2.0));
-                if (partida_terminou(estado)) {
-                    return;
-                }
+                registrar_ponto(estado, b, 1, b->y + (BOLA_TAM / 2.0), solicitar_replay);
                 break;
             }
         }
@@ -2241,10 +3066,10 @@ static AcaoPosPartida exibir_fim_partida(Tela *tela, const EstadoPartida *estado
             sprintf(titulo, "FIM DA SOBREVIVENCIA!");
         }
         sprintf(resumo,
-                "Tempo: %s   |   Defesas: %d   |   Vel. Max: %d%%",
+                "Tempo: %s   |   Defesas: %d   |   Maior Combo: %d",
                 tempo_str,
                 estado->total_rebatidas,
-                estado->maior_vel_pct);
+                estado->maior_combo);
     } else if (estado->regra == REGRA_INFINITO) {
         formatar_tempo(estado->tempo_decorrido_ms, tempo_str);
         sprintf(titulo, "SESSAO INFINITA ENCERRADA!");
@@ -2261,11 +3086,11 @@ static AcaoPosPartida exibir_fim_partida(Tela *tela, const EstadoPartida *estado
             sprintf(titulo, "VITORIA DE %s!", estado->nome_j2);
         }
         sprintf(resumo,
-                "Placar: %d x %d   |   Maior Rally: %d   |   Vel. Max: %d%%",
+                "Placar: %d x %d   |   Maior Rally: %d   |   Maior Combo: %d",
                 estado->pontos_j1,
                 estado->pontos_j2,
                 estado->maior_rally,
-                estado->maior_vel_pct);
+                estado->maior_combo);
     }
 
     selecionado = 0;
@@ -2329,6 +3154,7 @@ static AcaoPosPartida exibir_fim_partida(Tela *tela, const EstadoPartida *estado
 static AcaoPosPartida executar_partida(Tela *tela,
                                        ModoJogo modo,
                                        RegraPartida regra,
+                                       int obstaculos_habilitados,
                                        int meta_override,
                                        const char *nome_j1,
                                        const char *nome_j2,
@@ -2343,6 +3169,9 @@ static AcaoPosPartida executar_partida(Tela *tela,
                                        int *placar2_camp) {
     EstadoPartida estado;
     int acao_pausa;
+    int solicitar_replay;
+    double y_antes_j1;
+    double y_antes_j2;
     unsigned long inicio_frame;
     unsigned long duracao;
     unsigned long pausa_inicio;
@@ -2350,6 +3179,7 @@ static AcaoPosPartida executar_partida(Tela *tela,
     inicializar_partida(&estado,
                         modo,
                         regra,
+                        obstaculos_habilitados,
                         meta_override,
                         nome_j1,
                         nome_j2,
@@ -2363,6 +3193,7 @@ static AcaoPosPartida executar_partida(Tela *tela,
     while (tela_processar_eventos(tela)) {
         inicio_frame = tela_tempo_ms();
         estado.tempo_decorrido_ms = inicio_frame - estado.tempo_inicio_ms;
+        solicitar_replay = 0;
 
         if (capturar_pulso_vk('P')) {
             pausa_inicio = tela_tempo_ms();
@@ -2372,6 +3203,7 @@ static AcaoPosPartida executar_partida(Tela *tela,
                 inicializar_partida(&estado,
                                     modo,
                                     regra,
+                                    obstaculos_habilitados,
                                     meta_override,
                                     nome_j1,
                                     nome_j2,
@@ -2404,7 +3236,8 @@ static AcaoPosPartida executar_partida(Tela *tela,
             }
         }
 
-        /* Movimentacao continua simultanea */
+        /* Movimentacao continua simultanea e calculo da velocidade da raquete */
+        y_antes_j1 = estado.j1.y;
         if (tela_tecla_pressionada('W')) {
             tela_mover_raquete(&estado.j1, -RAQUETE_VEL, ARENA_TOP, ARENA_BOTTOM);
         }
@@ -2413,12 +3246,15 @@ static AcaoPosPartida executar_partida(Tela *tela,
         }
 
         if (estado.modo == MODO_2_JOGADORES) {
+            estado.vel_y_j1 = estado.j1.y - y_antes_j1;
+            y_antes_j2 = estado.j2.y;
             if (tela_tecla_pressionada(TECLA_CIMA)) {
                 tela_mover_raquete(&estado.j2, -RAQUETE_VEL, ARENA_TOP, ARENA_BOTTOM);
             }
             if (tela_tecla_pressionada(TECLA_BAIXO)) {
                 tela_mover_raquete(&estado.j2, RAQUETE_VEL, ARENA_TOP, ARENA_BOTTOM);
             }
+            estado.vel_y_j2 = estado.j2.y - y_antes_j2;
         } else {
             if (tela_tecla_pressionada(TECLA_CIMA)) {
                 tela_mover_raquete(&estado.j1, -RAQUETE_VEL, ARENA_TOP, ARENA_BOTTOM);
@@ -2426,11 +3262,19 @@ static AcaoPosPartida executar_partida(Tela *tela,
             if (tela_tecla_pressionada(TECLA_BAIXO)) {
                 tela_mover_raquete(&estado.j1, RAQUETE_VEL, ARENA_TOP, ARENA_BOTTOM);
             }
+            estado.vel_y_j1 = estado.j1.y - y_antes_j1;
             atualizar_cpu(&estado);
         }
 
-        atualizar_bolas(&estado);
+        atualizar_bolas(&estado, &solicitar_replay);
         atualizar_particulas(estado.particulas);
+        gravar_frame_replay(&estado);
+
+        if (solicitar_replay && !em_campeonato) {
+            pausa_inicio = tela_tempo_ms();
+            exibir_replay(tela, &estado);
+            estado.tempo_inicio_ms += (tela_tempo_ms() - pausa_inicio);
+        }
 
         if (partida_terminou(&estado)) {
             if (em_campeonato) {
@@ -2461,11 +3305,12 @@ static AcaoPosPartida executar_partida(Tela *tela,
 }
 
 /*
- * Tela pre-partida para configurar Modo de Jogo, Poderes e Cores.
+ * Tela pre-partida para configurar Modo de Jogo, Obstaculos, Poderes e Cores.
  */
 static int exibir_configuracao_partida(Tela *tela,
                                        ModoJogo modo,
                                        RegraPartida *regra,
+                                       int *obstaculos_habilitados,
                                        TipoPoder *poder_j1,
                                        TipoPoder *poder_j2,
                                        int *idx_cor_j1,
@@ -2477,15 +3322,16 @@ static int exibir_configuracao_partida(Tela *tela,
     int c2;
     int cb;
     int r_idx;
+    int obs_on;
     int linha_j1;
     int linha_j2;
     char titulo_j2[40];
-    char buf_regra[56];
+    char buf_regra[72];
     char buf_p1[48];
     char buf_c1[48];
     char buf_p2[48];
     char buf_c2[48];
-    char buf_cb[48];
+    char buf_cb[64];
     const char *desc_l1_p1;
     const char *desc_l2_p1;
     const char *desc_l1_p2;
@@ -2497,6 +3343,7 @@ static int exibir_configuracao_partida(Tela *tela,
     c2 = *idx_cor_j2;
     cb = *idx_cor_bola;
     r_idx = (int)(*regra);
+    obs_on = *obstaculos_habilitados;
     linha_j1 = 0;
     linha_j2 = 0;
 
@@ -2517,13 +3364,16 @@ static int exibir_configuracao_partida(Tela *tela,
 
         tela_desenhar_texto_px(0, 16, JANELA_LARGURA, 34, "CONFIGURAR PARTIDA", 28, FW_BOLD, COR_BORDA_BRANCA, 0);
 
-        /* Caixa Superior - Seletor de Modo / Regra de Jogo */
-        tela_desenhar_bloco_brilho(110, 54, 740, 52, COR_CARTAO_FUNDO, COR_DESTAQUE_MENU, 2);
-        sprintf(buf_regra, "MODO DE JOGO:  < %s >", obter_nome_regra((RegraPartida)r_idx));
-        tela_desenhar_texto_px(110, 58, 740, 24, buf_regra, 18, FW_BOLD, COR_DESTAQUE_MENU, 0);
-        tela_desenhar_texto_px(110,
+        /* Caixa Superior - Modo de Jogo e Obstaculos */
+        tela_desenhar_bloco_brilho(80, 54, 800, 52, COR_CARTAO_FUNDO, COR_DESTAQUE_MENU, 2);
+        sprintf(buf_regra,
+                "MODO: < %s >   |   OBSTACULOS [O]: %s",
+                obter_nome_regra((RegraPartida)r_idx),
+                obs_on ? "ATIVOS" : "DESATIVADOS");
+        tela_desenhar_texto_px(80, 58, 800, 24, buf_regra, 17, FW_BOLD, COR_DESTAQUE_MENU, 0);
+        tela_desenhar_texto_px(80,
                                82,
-                               740,
+                               800,
                                20,
                                obter_descricao_regra((RegraPartida)r_idx),
                                13,
@@ -2569,7 +3419,7 @@ static int exibir_configuracao_partida(Tela *tela,
 
         if ((RegraPartida)r_idx == REGRA_SEM_HABILIDADES) {
             desc_l1_p1 = "Sem poderes especiais nesta partida.";
-            desc_l2_p1 = "Vence quem dominar a raquete!";
+            desc_l2_p1 = "Use efeito curva nas pontas da raquete!";
         } else if ((RegraPartida)r_idx == REGRA_CAOS) {
             desc_l1_p1 = "Poderes aleatorios surgem sozinhos";
             desc_l2_p1 = "a cada poucos segundos na arena!";
@@ -2618,7 +3468,7 @@ static int exibir_configuracao_partida(Tela *tela,
 
         if ((RegraPartida)r_idx == REGRA_SEM_HABILIDADES) {
             desc_l1_p2 = "Sem poderes especiais nesta partida.";
-            desc_l2_p2 = "Vence quem dominar a raquete!";
+            desc_l2_p2 = "Use efeito curva nas pontas da raquete!";
         } else if ((RegraPartida)r_idx == REGRA_CAOS) {
             desc_l1_p2 = "Poderes aleatorios surgem sozinhos";
             desc_l2_p2 = "a cada poucos segundos na arena!";
@@ -2630,17 +3480,17 @@ static int exibir_configuracao_partida(Tela *tela,
         tela_desenhar_texto_px(500, 340, 404, 20, "[Cima / Baixo] Linha   |   [Esq / Dir] Trocar", 14, FW_BOLD, PALETA_CORES[c2].nucleo, 0);
 
         /* Caixa Inferior - Cor da Bola */
-        tela_desenhar_bloco_brilho(240, 388, 480, 64, COR_CARTAO_FUNDO, PALETA_CORES[cb].brilho, 2);
-        tela_desenhar_bloco_brilho(272, 412, 14, 14, PALETA_CORES[cb].nucleo, PALETA_CORES[cb].brilho, 3);
+        tela_desenhar_bloco_brilho(220, 388, 520, 64, COR_CARTAO_FUNDO, PALETA_CORES[cb].brilho, 2);
+        tela_desenhar_bloco_brilho(250, 412, 14, 14, PALETA_CORES[cb].nucleo, PALETA_CORES[cb].brilho, 3);
         sprintf(buf_cb, "COR DA BOLA:  < %s >", PALETA_CORES[cb].nome);
-        tela_desenhar_texto_px(290, 396, 400, 24, buf_cb, 17, FW_BOLD, PALETA_CORES[cb].nucleo, 0);
-        tela_desenhar_texto_px(290, 424, 400, 20, "[Q / E] Cor da Bola   |   [TAB] Mudar Modo de Jogo", 13, FW_NORMAL, COR_TEXTO_SUAVE, 0);
+        tela_desenhar_texto_px(268, 396, 440, 24, buf_cb, 17, FW_BOLD, PALETA_CORES[cb].nucleo, 0);
+        tela_desenhar_texto_px(268, 424, 440, 20, "[Q / E] Cor da Bola   |   [TAB] Modo   |   [O] Obstaculos", 13, FW_NORMAL, COR_TEXTO_SUAVE, 0);
 
         tela_desenhar_texto_px(0,
                                ARENA_BOTTOM - 32,
                                JANELA_LARGURA,
                                22,
-                               "[ENTER] Iniciar Partida      |      [TAB] Mudar Modo      |      [ESC] Voltar",
+                               "[ENTER] Iniciar Partida      |      [TAB] Modo      |      [O] Obstaculos      |      [ESC] Voltar",
                                15,
                                FW_BOLD,
                                COR_DESTAQUE_MENU,
@@ -2648,12 +3498,13 @@ static int exibir_configuracao_partida(Tela *tela,
 
         tela_renderizar();
 
-        /* Trocar Modo de Jogo */
         if (capturar_pulso_vk(VK_TAB)) {
             r_idx = (r_idx + 1) % NUM_REGRAS;
         }
+        if (capturar_pulso_vk('O')) {
+            obs_on = 1 - obs_on;
+        }
 
-        /* Controles J1 */
         if (capturar_pulso_vk('W') || capturar_pulso_vk('S')) {
             linha_j1 = 1 - linha_j1;
         } else if (capturar_pulso_vk('A')) {
@@ -2670,7 +3521,6 @@ static int exibir_configuracao_partida(Tela *tela,
             }
         }
 
-        /* Controles J2 */
         if (capturar_pulso_vk(TECLA_CIMA) || capturar_pulso_vk(TECLA_BAIXO)) {
             linha_j2 = 1 - linha_j2;
         } else if (capturar_pulso_vk(VK_LEFT)) {
@@ -2687,7 +3537,6 @@ static int exibir_configuracao_partida(Tela *tela,
             }
         }
 
-        /* Cor da bola */
         if (capturar_pulso_vk('Q')) {
             cb = (cb + NUM_CORES_CUSTOM - 1) % NUM_CORES_CUSTOM;
         } else if (capturar_pulso_vk('E')) {
@@ -2696,6 +3545,7 @@ static int exibir_configuracao_partida(Tela *tela,
 
         if (capturar_pulso_vk(TECLA_ENTER) || capturar_pulso_vk(TECLA_ESPACO)) {
             *regra = (RegraPartida)r_idx;
+            *obstaculos_habilitados = obs_on;
             *poder_j1 = (TipoPoder)p1;
             *poder_j2 = (TipoPoder)p2;
             *idx_cor_j1 = c1;
@@ -2714,9 +3564,10 @@ static int exibir_configuracao_partida(Tela *tela,
 }
 
 /*
- * Modo Campeonato: torneio eliminatorio de 4 ou 8 jogadores com chaveamento visual.
+ * Modo Campeonato: torneio eliminatorio de 4 ou 8 jogadores.
  */
 static void executar_campeonato(Tela *tela,
+                                int obstaculos_habilitados,
                                 TipoPoder poder_padrao_j1,
                                 TipoPoder poder_padrao_j2,
                                 int idx_cor_bola) {
@@ -2751,7 +3602,6 @@ static void executar_campeonato(Tela *tela,
 
     limpar_pulsos_teclado();
 
-    /* Etapa 1: Configurar inscritos do Campeonato (4 ou 8 jogadores, Humano vs CPU) */
     while (tela_processar_eventos(tela)) {
         tela_limpar(COR_FUNDO_ESCURO);
         tela_desenhar_retangulo_px(0, 0, JANELA_LARGURA, BORDA_H_ALTURA, COR_BORDA_BRANCA);
@@ -2829,7 +3679,6 @@ static void executar_campeonato(Tela *tela,
         return;
     }
 
-    /* Etapa 2: Rodadas eliminatorias (Quartas -> Semifinais -> Final) */
     qtd_rodada = num_jogadores;
     for (i = 0; i < qtd_rodada; i++) {
         participantes[i] = i;
@@ -2848,7 +3697,6 @@ static void executar_campeonato(Tela *tela,
             p1 = participantes[partida_idx * 2];
             p2 = participantes[(partida_idx * 2) + 1];
 
-            /* Tela de Chaveamento antes de cada confronto */
             limpar_pulsos_teclado();
             while (tela_processar_eventos(tela)) {
                 tela_limpar(COR_FUNDO_ESCURO);
@@ -2907,7 +3755,6 @@ static void executar_campeonato(Tela *tela,
                 return;
             }
 
-            /* Define controle da partida: 2 Humanos -> Local 2P; Humano vs CPU -> 1P */
             if (!e_cpu[p1] && !e_cpu[p2]) {
                 modo_partida = MODO_2_JOGADORES;
             } else {
@@ -2920,6 +3767,7 @@ static void executar_campeonato(Tela *tela,
             acao = executar_partida(tela,
                                     modo_partida,
                                     REGRA_CLASSICO,
+                                    obstaculos_habilitados,
                                     5,
                                     nomes[p1],
                                     nomes[p2],
@@ -2937,7 +3785,6 @@ static void executar_campeonato(Tela *tela,
                 return;
             }
             if (g1 == 0 && g2 == 0) {
-                /* Usuario saiu no meio da partida via ESC */
                 return;
             }
 
@@ -2950,7 +3797,6 @@ static void executar_campeonato(Tela *tela,
         }
     }
 
-    /* Etapa 3: Tela do Campeao */
     campeao = participantes[0];
     limpar_pulsos_teclado();
     while (tela_processar_eventos(tela)) {
@@ -2984,31 +3830,31 @@ static void exibir_instrucoes(Tela *tela) {
         tela_desenhar_retangulo_px(0, ARENA_TOP, FAIXA_LATERAL_LARG, ARENA_BOTTOM - ARENA_TOP, COR_FAIXA_ESQ);
         tela_desenhar_retangulo_px(ARENA_RIGHT, ARENA_TOP, FAIXA_LATERAL_LARG, ARENA_BOTTOM - ARENA_TOP, COR_FAIXA_DIR);
 
-        tela_desenhar_texto_px(0, 24, JANELA_LARGURA, 36, "MODOS DE JOGO E HABILIDADES", 28, FW_BOLD, COR_DESTAQUE_MENU, 0);
+        tela_desenhar_texto_px(0, 22, JANELA_LARGURA, 34, "GUIA COMPLETO DO PONG NEON", 28, FW_BOLD, COR_DESTAQUE_MENU, 0);
 
-        tela_desenhar_texto_px(70, 74, 820, 22, "J1: Mover [W / S] | Poder [E / D]     ||     J2: Mover [Cima / Baixo] | Poder [Seta Esq]", 15, FW_BOLD, COR_BORDA_BRANCA, 0);
+        tela_desenhar_texto_px(60, 68, 840, 22, "J1: Mover [W / S] | Poder [E / D]     ||     J2: Mover [Cima / Baixo] | Poder [Seta Esq]", 15, FW_BOLD, COR_BORDA_BRANCA, 0);
 
-        /* Coluna Esquerda: 8 Modos de Jogo */
-        tela_desenhar_texto_px(70, 112, 400, 22, "8 MODOS DE JOGO (Troque com TAB):", 15, FW_BOLD, COR_PART_AMARELA, -1);
-        tela_desenhar_texto_px(70, 138, 400, 20, "- Sobrevivencia: aguente sem sofrer gol", 14, FW_NORMAL, COR_TEXTO_SUAVE, -1);
-        tela_desenhar_texto_px(70, 160, 400, 20, "- Primeiro a 10: vence quem fizer 10 pts", 14, FW_NORMAL, COR_TEXTO_SUAVE, -1);
-        tela_desenhar_texto_px(70, 182, 400, 20, "- Sem Habilidades: partida 100% pura", 14, FW_NORMAL, COR_TEXTO_SUAVE, -1);
-        tela_desenhar_texto_px(70, 204, 400, 20, "- Caos: poderes surgem constantemente", 14, FW_NORMAL, COR_TEXTO_SUAVE, -1);
-        tela_desenhar_texto_px(70, 226, 400, 20, "- Bola Multipla: 3 bolas simultaneas", 14, FW_NORMAL, COR_TEXTO_SUAVE, -1);
-        tela_desenhar_texto_px(70, 248, 400, 20, "- Morte Subita: 1 gol decide o jogo", 14, FW_NORMAL, COR_TEXTO_SUAVE, -1);
-        tela_desenhar_texto_px(70, 270, 400, 20, "- Campeonato: torneio eliminatorio 4/8P", 14, FW_NORMAL, COR_TEXTO_SUAVE, -1);
-        tela_desenhar_texto_px(70, 292, 400, 20, "- Infinito: velocidade sobe sem parar", 14, FW_NORMAL, COR_TEXTO_SUAVE, -1);
+        /* Coluna Esquerda: Modos e Mecanicas */
+        tela_desenhar_texto_px(60, 102, 410, 22, "MODOS E NOVAS MECANICAS:", 15, FW_BOLD, COR_PART_AMARELA, -1);
+        tela_desenhar_texto_px(60, 126, 410, 20, "- 8 Modos [TAB]: Sobrevivencia, 1o a 10, Caos...", 14, FW_NORMAL, COR_TEXTO_SUAVE, -1);
+        tela_desenhar_texto_px(60, 148, 410, 20, "- Combos: 4 rebatidas seguidas carregam poder!", 14, FW_NORMAL, COR_TEXTO_SUAVE, -1);
+        tela_desenhar_texto_px(60, 170, 410, 20, "- Efeito Curva: acerte nas pontas da raquete", 14, FW_NORMAL, COR_TEXTO_SUAVE, -1);
+        tela_desenhar_texto_px(60, 192, 410, 20, "- Obstaculos [O]: blocos moveis no centro", 14, FW_NORMAL, COR_TEXTO_SUAVE, -1);
+        tela_desenhar_texto_px(60, 214, 410, 20, "- Bolas Especiais: Zigue-Zague, Turbo e Fantasma", 14, FW_NORMAL, COR_TEXTO_SUAVE, -1);
+        tela_desenhar_texto_px(60, 236, 410, 20, "- Power-ups: itens colecionaveis surgem no campo", 14, FW_NORMAL, COR_TEXTO_SUAVE, -1);
+        tela_desenhar_texto_px(60, 258, 410, 20, "- Provocacoes e Replay: gols de destaque", 14, FW_NORMAL, COR_TEXTO_SUAVE, -1);
+        tela_desenhar_texto_px(60, 280, 410, 20, "- Campeonato: torneio eliminatorio 4 ou 8P", 14, FW_NORMAL, COR_TEXTO_SUAVE, -1);
 
         /* Coluna Direita: 11 Poderes */
-        tela_desenhar_texto_px(500, 112, 400, 22, "11 PODERES (Carregam com 2 pts seguidos):", 15, FW_BOLD, COR_PART_CIANO, -1);
-        tela_desenhar_texto_px(500, 138, 400, 20, "- Super Bola | Parede | Bola Dupla | Raio", 14, FW_NORMAL, COR_TEXTO_SUAVE, -1);
-        tela_desenhar_texto_px(500, 160, 400, 20, "- Escudo de Gol: evita 1 gol (1x por jogo)", 14, FW_NORMAL, COR_TEXTO_SUAVE, -1);
-        tela_desenhar_texto_px(500, 182, 400, 20, "- Tempo Lento: desacelera a bola", 14, FW_NORMAL, COR_TEXTO_SUAVE, -1);
-        tela_desenhar_texto_px(500, 204, 400, 20, "- Portal Espacial: teleporta a bola", 14, FW_NORMAL, COR_TEXTO_SUAVE, -1);
-        tela_desenhar_texto_px(500, 226, 400, 20, "- Encolher Rival: diminui raquete inimiga", 14, FW_NORMAL, COR_TEXTO_SUAVE, -1);
-        tela_desenhar_texto_px(500, 248, 400, 20, "- Ima Magnetico: atrai bola p/ sua raquete", 14, FW_NORMAL, COR_TEXTO_SUAVE, -1);
-        tela_desenhar_texto_px(500, 270, 400, 20, "- Bola Flamejante: atravessa raquete 1x", 14, FW_NORMAL, COR_TEXTO_SUAVE, -1);
-        tela_desenhar_texto_px(500, 292, 400, 20, "- Invisibilidade: oculta a bola por 1s", 14, FW_NORMAL, COR_TEXTO_SUAVE, -1);
+        tela_desenhar_texto_px(500, 102, 410, 22, "11 PODERES ESPECIAIS:", 15, FW_BOLD, COR_PART_CIANO, -1);
+        tela_desenhar_texto_px(500, 126, 410, 20, "- Super Bola | Parede | Bola Dupla | Raio", 14, FW_NORMAL, COR_TEXTO_SUAVE, -1);
+        tela_desenhar_texto_px(500, 148, 410, 20, "- Escudo de Gol: evita 1 gol (1x por jogo)", 14, FW_NORMAL, COR_TEXTO_SUAVE, -1);
+        tela_desenhar_texto_px(500, 170, 410, 20, "- Tempo Lento: desacelera a bola", 14, FW_NORMAL, COR_TEXTO_SUAVE, -1);
+        tela_desenhar_texto_px(500, 192, 410, 20, "- Portal Espacial: teleporta a bola", 14, FW_NORMAL, COR_TEXTO_SUAVE, -1);
+        tela_desenhar_texto_px(500, 214, 410, 20, "- Encolher Rival: diminui raquete inimiga", 14, FW_NORMAL, COR_TEXTO_SUAVE, -1);
+        tela_desenhar_texto_px(500, 236, 410, 20, "- Ima Magnetico: atrai bola p/ sua raquete", 14, FW_NORMAL, COR_TEXTO_SUAVE, -1);
+        tela_desenhar_texto_px(500, 258, 410, 20, "- Bola Flamejante: atravessa raquete 1x", 14, FW_NORMAL, COR_TEXTO_SUAVE, -1);
+        tela_desenhar_texto_px(500, 280, 410, 20, "- Invisibilidade: oculta a bola por 1s", 14, FW_NORMAL, COR_TEXTO_SUAVE, -1);
 
         tela_desenhar_texto_px(0, 388, JANELA_LARGURA, 28, "Equipe: Samuel Moreira Alencar, Luidi e Savio", 17, FW_BOLD, COR_PART_AMARELA, 0);
         tela_desenhar_texto_px(0, 456, JANELA_LARGURA, 28, "Pressione ENTER ou ESC para voltar", 16, FW_NORMAL, COR_BORDA_BRANCA, 0);
@@ -3033,6 +3879,7 @@ int main(void) {
     AcaoPosPartida acao;
     ModoJogo modo;
     RegraPartida regra;
+    int obstaculos_habilitados;
     TipoPoder poder_j1;
     TipoPoder poder_j2;
     int idx_cor_j1;
@@ -3059,6 +3906,7 @@ int main(void) {
     inicializar_estrelas(estrelas_menu);
     selecionado = 0;
     regra = REGRA_CLASSICO;
+    obstaculos_habilitados = 1;
     poder_j1 = PODER_BOLA_FLAMEJANTE;
     poder_j2 = PODER_PORTAL;
     idx_cor_j1 = 0;
@@ -3122,7 +3970,7 @@ int main(void) {
                 continue;
             }
             if (selecionado == 4) {
-                executar_campeonato(&tela, poder_j1, poder_j2, idx_cor_bola);
+                executar_campeonato(&tela, obstaculos_habilitados, poder_j1, poder_j2, idx_cor_bola);
                 limpar_pulsos_teclado();
                 continue;
             }
@@ -3140,6 +3988,7 @@ int main(void) {
             if (!exibir_configuracao_partida(&tela,
                                              modo,
                                              &regra,
+                                             &obstaculos_habilitados,
                                              &poder_j1,
                                              &poder_j2,
                                              &idx_cor_j1,
@@ -3153,6 +4002,7 @@ int main(void) {
                 acao = executar_partida(&tela,
                                         modo,
                                         regra,
+                                        obstaculos_habilitados,
                                         0,
                                         NULL,
                                         NULL,
