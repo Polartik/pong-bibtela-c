@@ -5,4 +5,4 @@ if %errorlevel% neq 0 (
     echo Erro na compilacao! Verifique se o MinGW esta configurado no PATH.
     exit /b %errorlevel%
 )
-echo Compilacao concluida com sucesso: pong.exe
+echo Compilacao concluida com sucesso: pong.exey
