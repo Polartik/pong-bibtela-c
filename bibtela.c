@@ -1,494 +1,446 @@
 /*
- * bibtela.c - Implementacao da biblioteca TUI com matriz de tela e curses
+ * bibtela.c - Implementacao do Motor Grafico 2D Win32 GDI
  *
  * Disciplina: Programacao Estruturada
  * Equipe: Samuel Moreira Alencar, Luidi (Patomer27), Savio (saviogmzzz)
- * Padrao: ANSI C (C89/C90) - Tema Visual Laser Neon
+ * Padrao: ANSI C (C89/C90)
  */
 
 #include "bibtela.h"
 #include <stdio.h>
-#include <string.h>
 
-/* Estado interno para controlar se o suporte a cores foi habilitado */
-static int g_cores_ativas = 0;
+static HWND g_hwnd = NULL;
+static HDC g_hdc_janela = NULL;
+static HDC g_hdc_buffer = NULL;
+static HBITMAP g_bmp_buffer = NULL;
+static HBITMAP g_bmp_antigo = NULL;
+static int g_janela_ativa = 0;
+static unsigned char g_tecla_pressionada[256];
+static unsigned char g_estado_anterior_tecla[256];
 
 /*
- * Funcao auxiliar interna: retorna os atributos do curses correspondentes ao
- * identificador de cor da bibtela, aplicando brilho intenso (A_BOLD) para o
- * aspecto laser neon e inversao (A_REVERSE) nos claroes de impacto.
+ * Procedimento de janela do Windows: trata teclado, fechamento e repintura.
  */
-static chtype obter_atributo_cor(int cor) {
-    chtype attr;
+static LRESULT CALLBACK janela_proc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
+    PAINTSTRUCT ps;
+    HDC hdc;
 
-    if (!g_cores_ativas || cor <= COR_PADRAO) {
-        if (cor == COR_DESTAQUE) {
-            return A_REVERSE;
+    (void)lParam;
+
+    if (msg == WM_KEYDOWN) {
+        if (wParam < 256) {
+            g_tecla_pressionada[(unsigned int)wParam] = 1;
         }
-        return A_NORMAL;
+        return 0;
     }
 
-    attr = (chtype)COLOR_PAIR(cor);
-
-    /* Claroes de impacto recebem brilho maximo e fundo invertido */
-    if (cor == COR_FLASH_BORDA || cor == COR_FLASH_RAQUETE_1 ||
-        cor == COR_FLASH_RAQUETE_2) {
-        attr |= (A_BOLD | A_REVERSE);
-        return attr;
+    if (msg == WM_KEYUP) {
+        if (wParam < 256) {
+            g_tecla_pressionada[(unsigned int)wParam] = 0;
+        }
+        return 0;
     }
 
-    /* Elementos laser neon recebem alta intensidade luminosa */
-    if (cor == COR_BORDA || cor == COR_PLACAR || cor == COR_RAQUETE_1 ||
-        cor == COR_RAQUETE_2 || cor == COR_BOLA || cor == COR_TITULO ||
-        cor == COR_ALERTA || cor == COR_REDE || cor == COR_RASTRO_1 ||
-        cor == COR_RASTRO_2) {
-        attr |= A_BOLD;
+    if (msg == WM_KILLFOCUS) {
+        ZeroMemory(g_tecla_pressionada, sizeof(g_tecla_pressionada));
+        return 0;
     }
 
-    return attr;
+    if (msg == WM_CLOSE || msg == WM_DESTROY) {
+        g_janela_ativa = 0;
+        PostQuitMessage(0);
+        return 0;
+    }
+
+    if (msg == WM_PAINT) {
+        hdc = BeginPaint(hwnd, &ps);
+        if (g_hdc_buffer != NULL) {
+            BitBlt(hdc, 0, 0, JANELA_LARGURA, JANELA_ALTURA, g_hdc_buffer, 0, 0, SRCCOPY);
+        }
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+
+    return DefWindowProcA(hwnd, msg, wParam, lParam);
 }
 
-/*
- * Funcao auxiliar interna: inicializa a paleta de cores laser sobre fundo preto.
- */
-static void inicializar_cores(void) {
-    if (has_colors()) {
-        start_color();
-        init_pair(COR_BORDA, COLOR_GREEN, COLOR_BLACK);
-        init_pair(COR_PLACAR, COLOR_CYAN, COLOR_BLACK);
-        init_pair(COR_RAQUETE_1, COLOR_BLUE, COLOR_BLACK);
-        init_pair(COR_RAQUETE_2, COLOR_RED, COLOR_BLACK);
-        init_pair(COR_BOLA, COLOR_WHITE, COLOR_BLACK);
-        init_pair(COR_TITULO, COLOR_CYAN, COLOR_BLACK);
-        init_pair(COR_DESTAQUE, COLOR_BLACK, COLOR_CYAN);
-        init_pair(COR_ALERTA, COLOR_RED, COLOR_BLACK);
-        init_pair(COR_REDE, COLOR_WHITE, COLOR_BLACK);
-        init_pair(COR_RASTRO_1, COLOR_CYAN, COLOR_BLACK);
-        init_pair(COR_RASTRO_2, COLOR_BLUE, COLOR_BLACK);
-        init_pair(COR_FLASH_BORDA, COLOR_GREEN, COLOR_BLACK);
-        init_pair(COR_FLASH_RAQUETE_1, COLOR_BLUE, COLOR_BLACK);
-        init_pair(COR_FLASH_RAQUETE_2, COLOR_RED, COLOR_BLACK);
-        g_cores_ativas = 1;
-    } else {
-        g_cores_ativas = 0;
-    }
-}
+int tela_inicializar(Tela *tela, const char *titulo) {
+    WNDCLASSA wc;
+    RECT retangulo;
+    DWORD estilo;
+    HINSTANCE hinst;
+    int i;
+    int larg_janela;
+    int alt_janela;
+    int pos_x;
+    int pos_y;
 
-void tela_inicializar(Tela *tela, int atraso_ms) {
     if (tela == NULL) {
-        return;
+        return 0;
     }
 
-    initscr();
-    cbreak();
-    noecho();
-    keypad(stdscr, TRUE);
-    curs_set(0);
+    hinst = GetModuleHandleA(NULL);
+    ZeroMemory(&wc, sizeof(wc));
+    wc.style = CS_HREDRAW | CS_VREDRAW | CS_OWNDC;
+    wc.lpfnWndProc = janela_proc;
+    wc.hInstance = hinst;
+    wc.hCursor = LoadCursorA(NULL, IDC_ARROW);
+    wc.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
+    wc.lpszClassName = "PongNeonBibTelaClass";
 
-    inicializar_cores();
-    tela_configurar_bloqueio(atraso_ms);
+    RegisterClassA(&wc);
 
-    tela->linhas = TELA_LINHAS;
-    tela->colunas = TELA_COLUNAS;
-    tela_limpar_matriz(tela);
-    clear();
-    refresh();
+    estilo = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+    retangulo.left = 0;
+    retangulo.top = 0;
+    retangulo.right = JANELA_LARGURA;
+    retangulo.bottom = JANELA_ALTURA;
+    AdjustWindowRect(&retangulo, estilo, FALSE);
+
+    larg_janela = retangulo.right - retangulo.left;
+    alt_janela = retangulo.bottom - retangulo.top;
+    pos_x = (GetSystemMetrics(SM_CXSCREEN) - larg_janela) / 2;
+    pos_y = (GetSystemMetrics(SM_CYSCREEN) - alt_janela) / 2;
+
+    g_hwnd = CreateWindowExA(0,
+                             "PongNeonBibTelaClass",
+                             (titulo != NULL) ? titulo : "PONG NEON",
+                             estilo,
+                             pos_x,
+                             pos_y,
+                             larg_janela,
+                             alt_janela,
+                             NULL,
+                             NULL,
+                             hinst,
+                             NULL);
+
+    if (g_hwnd == NULL) {
+        return 0;
+    }
+
+    g_hdc_janela = GetDC(g_hwnd);
+    g_hdc_buffer = CreateCompatibleDC(g_hdc_janela);
+    g_bmp_buffer = CreateCompatibleBitmap(g_hdc_janela, JANELA_LARGURA, JANELA_ALTURA);
+    g_bmp_antigo = (HBITMAP)SelectObject(g_hdc_buffer, g_bmp_buffer);
+
+    for (i = 0; i < 256; i++) {
+        g_tecla_pressionada[i] = 0;
+        g_estado_anterior_tecla[i] = 0;
+    }
+
+    g_janela_ativa = 1;
+    tela->largura = JANELA_LARGURA;
+    tela->altura = JANELA_ALTURA;
+    tela->aberta = 1;
+
+    ShowWindow(g_hwnd, SW_SHOW);
+    UpdateWindow(g_hwnd);
+    SetForegroundWindow(g_hwnd);
+
+    return 1;
 }
 
 void tela_encerrar(void) {
-    nocbreak();
-    echo();
-    curs_set(1);
-    endwin();
-}
+    if (g_hdc_buffer != NULL) {
+        if (g_bmp_antigo != NULL) {
+            SelectObject(g_hdc_buffer, g_bmp_antigo);
+        }
+        if (g_bmp_buffer != NULL) {
+            DeleteObject(g_bmp_buffer);
+        }
+        DeleteDC(g_hdc_buffer);
+        g_hdc_buffer = NULL;
+    }
 
-void tela_configurar_bloqueio(int atraso_ms) {
-    if (atraso_ms == 0) {
-        nodelay(stdscr, TRUE);
-    } else if (atraso_ms > 0) {
-        nodelay(stdscr, FALSE);
-        timeout(atraso_ms);
-    } else {
-        nodelay(stdscr, FALSE);
-        timeout(-1);
+    if (g_hwnd != NULL && g_hdc_janela != NULL) {
+        ReleaseDC(g_hwnd, g_hdc_janela);
+        g_hdc_janela = NULL;
+    }
+
+    if (g_hwnd != NULL) {
+        DestroyWindow(g_hwnd);
+        g_hwnd = NULL;
     }
 }
 
-int tela_capturar_tecla(void) {
-    int ch;
+int tela_processar_eventos(Tela *tela) {
+    MSG msg;
 
-    ch = getch();
-    if (ch == ERR) {
-        return TECLA_NENHUMA;
+    while (PeekMessageA(&msg, NULL, 0, 0, PM_REMOVE)) {
+        if (msg.message == WM_QUIT) {
+            g_janela_ativa = 0;
+        }
+        TranslateMessage(&msg);
+        DispatchMessageA(&msg);
     }
 
-    if (ch == '\r' || ch == '\n' || ch == KEY_ENTER) {
-        return TECLA_ENTER;
+    if (tela != NULL) {
+        tela->aberta = g_janela_ativa;
     }
 
-    return ch;
+    return g_janela_ativa;
 }
 
 void tela_aguardar_ms(int ms) {
     if (ms > 0) {
-        napms(ms);
+        Sleep((DWORD)ms);
     }
 }
 
-void tela_limpar_matriz(Tela *tela) {
-    int l;
-    int c;
-
-    if (tela == NULL) {
-        return;
-    }
-
-    for (l = 0; l < tela->linhas; l++) {
-        for (c = 0; c < tela->colunas; c++) {
-            tela->matriz[l][c] = ' ';
-            tela->cores[l][c] = COR_PADRAO;
-        }
-    }
+unsigned long tela_tempo_ms(void) {
+    return (unsigned long)GetTickCount();
 }
 
-void tela_definir_caractere(Tela *tela, int linha, int coluna, char ch, int cor) {
-    if (tela == NULL) {
-        return;
+int tela_tecla_pressionada(int vk_codigo) {
+    if (!g_janela_ativa || g_hwnd == NULL) {
+        return 0;
     }
-
-    if (linha < 0 || linha >= tela->linhas || coluna < 0 || coluna >= tela->colunas) {
-        return;
+    if (vk_codigo < 0 || vk_codigo >= 256) {
+        return 0;
     }
-
-    tela->matriz[linha][coluna] = ch;
-    tela->cores[linha][coluna] = cor;
+    return g_tecla_pressionada[vk_codigo] ? 1 : 0;
 }
 
-void tela_escrever_texto(Tela *tela, int linha, int coluna, const char *texto, int cor) {
+int tela_capturar_tecla(void) {
+    int candidatos[11];
     int i;
-    int col_atual;
+    int vk;
+    int atual;
 
-    if (tela == NULL || texto == NULL) {
-        return;
-    }
+    candidatos[0] = VK_UP;
+    candidatos[1] = VK_DOWN;
+    candidatos[2] = 'W';
+    candidatos[3] = 'S';
+    candidatos[4] = VK_RETURN;
+    candidatos[5] = VK_SPACE;
+    candidatos[6] = VK_ESCAPE;
+    candidatos[7] = 'P';
+    candidatos[8] = 'R';
+    candidatos[9] = 'Q';
+    candidatos[10] = 'I';
 
-    if (linha < 0 || linha >= tela->linhas) {
-        return;
-    }
-
-    i = 0;
-    col_atual = coluna;
-    while (texto[i] != '\0') {
-        if (col_atual >= 0 && col_atual < tela->colunas) {
-            tela->matriz[linha][col_atual] = texto[i];
-            tela->cores[linha][col_atual] = cor;
+    for (i = 0; i < 11; i++) {
+        vk = candidatos[i];
+        atual = tela_tecla_pressionada(vk);
+        if (atual && !g_estado_anterior_tecla[vk]) {
+            g_estado_anterior_tecla[vk] = 1;
+            return vk;
         }
-        i++;
-        col_atual++;
+        g_estado_anterior_tecla[vk] = (unsigned char)atual;
     }
+
+    return TECLA_NENHUMA;
 }
 
-void tela_escrever_centralizado(Tela *tela, int linha, const char *texto, int cor) {
-    int tamanho;
-    int col_ini;
+void tela_limpar(CorRGB cor_fundo) {
+    RECT r;
+    HBRUSH pincel;
 
-    if (tela == NULL || texto == NULL) {
+    if (g_hdc_buffer == NULL) {
         return;
     }
 
-    tamanho = (int)strlen(texto);
-    col_ini = (tela->colunas - tamanho) / 2;
-    if (col_ini < 0) {
-        col_ini = 0;
-    }
+    r.left = 0;
+    r.top = 0;
+    r.right = JANELA_LARGURA;
+    r.bottom = JANELA_ALTURA;
 
-    tela_escrever_texto(tela, linha, col_ini, texto, cor);
+    pincel = CreateSolidBrush((COLORREF)cor_fundo);
+    FillRect(g_hdc_buffer, &r, pincel);
+    DeleteObject(pincel);
 }
 
-void tela_desenhar_retangulo(Tela *tela,
-                             int lin_ini,
-                             int col_ini,
-                             int lin_fim,
-                             int col_fim,
-                             char borda_h,
-                             char borda_v,
-                             char canto,
-                             int cor) {
-    int l;
-    int c;
+void tela_desenhar_retangulo_px(int x, int y, int largura, int altura, CorRGB cor) {
+    RECT r;
+    HBRUSH pincel;
 
-    if (tela == NULL) {
+    if (g_hdc_buffer == NULL || largura <= 0 || altura <= 0) {
         return;
     }
 
-    for (c = col_ini; c <= col_fim; c++) {
-        tela_definir_caractere(tela, lin_ini, c, borda_h, cor);
-        tela_definir_caractere(tela, lin_fim, c, borda_h, cor);
-    }
+    r.left = x;
+    r.top = y;
+    r.right = x + largura;
+    r.bottom = y + altura;
 
-    for (l = lin_ini + 1; l < lin_fim; l++) {
-        tela_definir_caractere(tela, l, col_ini, borda_v, cor);
-        tela_definir_caractere(tela, l, col_fim, borda_v, cor);
-    }
-
-    tela_definir_caractere(tela, lin_ini, col_ini, canto, cor);
-    tela_definir_caractere(tela, lin_ini, col_fim, canto, cor);
-    tela_definir_caractere(tela, lin_fim, col_ini, canto, cor);
-    tela_definir_caractere(tela, lin_fim, col_fim, canto, cor);
+    pincel = CreateSolidBrush((COLORREF)cor);
+    FillRect(g_hdc_buffer, &r, pincel);
+    DeleteObject(pincel);
 }
 
-void tela_desenhar_feixe_horizontal(Tela *tela,
-                                    int linha,
-                                    int col_ini,
-                                    int col_fim,
-                                    char simbolo,
-                                    int cor) {
-    int c;
-
-    if (tela == NULL) {
-        return;
+void tela_desenhar_bloco_brilho(int x,
+                                int y,
+                                int largura,
+                                int altura,
+                                CorRGB cor_nucleo,
+                                CorRGB cor_brilho,
+                                int raio_brilho) {
+    if (raio_brilho > 0) {
+        tela_desenhar_retangulo_px(x - raio_brilho,
+                                   y - raio_brilho,
+                                   largura + (raio_brilho * 2),
+                                   altura + (raio_brilho * 2),
+                                   cor_brilho);
     }
-
-    for (c = col_ini; c <= col_fim; c++) {
-        tela_definir_caractere(tela, linha, c, simbolo, cor);
-    }
+    tela_desenhar_retangulo_px(x, y, largura, altura, cor_nucleo);
 }
 
-void tela_desenhar_feixe_vertical(Tela *tela,
-                                  int lin_ini,
-                                  int lin_fim,
-                                  int coluna,
-                                  char simbolo,
-                                  int cor) {
-    int l;
+void tela_desenhar_linha_tracejada_v(int x,
+                                     int y_ini,
+                                     int y_fim,
+                                     int largura,
+                                     int traco,
+                                     int espaco,
+                                     CorRGB cor) {
+    int y;
 
-    if (tela == NULL) {
-        return;
-    }
-
-    for (l = lin_ini; l <= lin_fim; l++) {
-        tela_definir_caractere(tela, l, coluna, simbolo, cor);
+    y = y_ini;
+    while (y < y_fim) {
+        tela_desenhar_retangulo_px(x - (largura / 2), y, largura, traco, cor);
+        y += (traco + espaco);
     }
 }
 
-void tela_desenhar_linha_vertical_pontilhada(Tela *tela,
-                                             int lin_ini,
-                                             int lin_fim,
-                                             int coluna,
-                                             char simbolo,
-                                             int cor) {
-    int l;
+void tela_desenhar_texto_px(int x,
+                            int y,
+                            int largura,
+                            int altura,
+                            const char *texto,
+                            int tamanho_fonte,
+                            int peso_fonte,
+                            CorRGB cor,
+                            int alinhamento) {
+    HFONT fonte;
+    HFONT fonte_antiga;
+    RECT r;
+    UINT formato;
 
-    if (tela == NULL) {
+    if (g_hdc_buffer == NULL || texto == NULL) {
         return;
     }
 
-    for (l = lin_ini; l <= lin_fim; l++) {
-        if ((l - lin_ini) % 2 == 0) {
-            tela_definir_caractere(tela, l, coluna, simbolo, cor);
-        }
+    fonte = CreateFontA(tamanho_fonte,
+                        0,
+                        0,
+                        0,
+                        peso_fonte,
+                        FALSE,
+                        FALSE,
+                        FALSE,
+                        DEFAULT_CHARSET,
+                        OUT_DEFAULT_PRECIS,
+                        CLIP_DEFAULT_PRECIS,
+                        CLEARTYPE_QUALITY,
+                        DEFAULT_PITCH | FF_SWISS,
+                        "Segoe UI");
+
+    fonte_antiga = (HFONT)SelectObject(g_hdc_buffer, fonte);
+    SetBkMode(g_hdc_buffer, TRANSPARENT);
+    SetTextColor(g_hdc_buffer, (COLORREF)cor);
+
+    r.left = x;
+    r.top = y;
+    r.right = x + largura;
+    r.bottom = y + altura;
+
+    formato = DT_SINGLELINE | DT_VCENTER;
+    if (alinhamento == 0) {
+        formato |= DT_CENTER;
+    } else if (alinhamento > 0) {
+        formato |= DT_RIGHT;
+    } else {
+        formato |= DT_LEFT;
     }
+
+    DrawTextA(g_hdc_buffer, texto, -1, &r, formato);
+
+    SelectObject(g_hdc_buffer, fonte_antiga);
+    DeleteObject(fonte);
 }
 
-void tela_renderizar(const Tela *tela) {
-    int l;
-    int c;
-    int max_y;
-    int max_x;
-    int cor_atual;
-    chtype attr;
-
-    if (tela == NULL) {
-        return;
+void tela_renderizar(void) {
+    if (g_hdc_janela != NULL && g_hdc_buffer != NULL) {
+        BitBlt(g_hdc_janela, 0, 0, JANELA_LARGURA, JANELA_ALTURA, g_hdc_buffer, 0, 0, SRCCOPY);
     }
-
-    getmaxyx(stdscr, max_y, max_x);
-    erase();
-
-    /* Desenha apenas dentro das dimensoes visiveis do terminal */
-    for (l = 0; l < tela->linhas && l < max_y; l++) {
-        for (c = 0; c < tela->colunas && c < max_x; c++) {
-            cor_atual = tela->cores[l][c];
-            attr = obter_atributo_cor(cor_atual);
-            attron(attr);
-            mvaddch(l, c, (chtype)(unsigned char)tela->matriz[l][c]);
-            attroff(attr);
-        }
-    }
-
-    refresh();
 }
 
 void tela_inicializar_raquete(Raquete *raquete,
-                              int x,
-                              int y,
-                              int altura,
-                              int cor,
-                              char simbolo) {
+                              double x,
+                              double y,
+                              double largura,
+                              double altura,
+                              CorRGB cor_nucleo,
+                              CorRGB cor_brilho) {
     if (raquete == NULL) {
         return;
     }
 
     raquete->x = x;
     raquete->y = y;
-    raquete->altura = (altura > 0) ? altura : 1;
-    raquete->cor = cor;
-    raquete->simbolo = simbolo;
+    raquete->largura = largura;
+    raquete->altura = altura;
+    raquete->cor_nucleo = cor_nucleo;
+    raquete->cor_brilho = cor_brilho;
 }
 
-void tela_mover_raquete(Raquete *raquete, int delta_y, int lin_min, int lin_max) {
-    int novo_y;
-    int y_maximo;
+void tela_mover_raquete(Raquete *raquete, double delta_y, double y_min, double y_max) {
+    double novo_y;
 
     if (raquete == NULL) {
         return;
     }
 
-    y_maximo = lin_max - raquete->altura + 1;
-    if (y_maximo < lin_min) {
-        y_maximo = lin_min;
-    }
-
     novo_y = raquete->y + delta_y;
-    if (novo_y < lin_min) {
-        novo_y = lin_min;
-    } else if (novo_y > y_maximo) {
-        novo_y = y_maximo;
+    if (novo_y < y_min) {
+        novo_y = y_min;
+    } else if (novo_y + raquete->altura > y_max) {
+        novo_y = y_max - raquete->altura;
     }
 
     raquete->y = novo_y;
 }
 
-void tela_desenhar_raquete_efeito(Tela *tela, const Raquete *raquete, int cor_efeito) {
-    int i;
-
-    if (tela == NULL || raquete == NULL) {
-        return;
-    }
-
-    for (i = 0; i < raquete->altura; i++) {
-        tela_definir_caractere(tela,
-                               raquete->y + i,
-                               raquete->x,
-                               raquete->simbolo,
-                               cor_efeito);
-    }
-}
-
-void tela_desenhar_raquete(Tela *tela, const Raquete *raquete) {
+void tela_desenhar_raquete(const Raquete *raquete) {
     if (raquete == NULL) {
         return;
     }
 
-    tela_desenhar_raquete_efeito(tela, raquete, raquete->cor);
+    tela_desenhar_bloco_brilho((int)(raquete->x + 0.5),
+                               (int)(raquete->y + 0.5),
+                               (int)(raquete->largura + 0.5),
+                               (int)(raquete->altura + 0.5),
+                               raquete->cor_nucleo,
+                               raquete->cor_brilho,
+                               3);
 }
 
-void tela_desenhar_placar(Tela *tela,
-                          int pontos_j1,
-                          int pontos_j2,
-                          const char *nome_j1,
-                          const char *nome_j2,
-                          int velocidade_pct,
-                          int rally,
-                          int meta_pontos) {
-    char linha_placar[TELA_COLUNAS + 1];
-    char linha_info[TELA_COLUNAS + 1];
-    const char *n1;
-    const char *n2;
+void tela_desenhar_placar_gigante(int pontos_j1, int pontos_j2) {
+    char buf_j1[16];
+    char buf_j2[16];
+    int centro_x;
 
-    if (tela == NULL) {
-        return;
-    }
+    centro_x = JANELA_LARGURA / 2;
+    sprintf(buf_j1, "%d", pontos_j1);
+    sprintf(buf_j2, "%d", pontos_j2);
 
-    n1 = (nome_j1 != NULL) ? nome_j1 : "JOGADOR 1";
-    n2 = (nome_j2 != NULL) ? nome_j2 : "JOGADOR 2";
+    tela_desenhar_texto_px(centro_x - 130,
+                           24,
+                           100,
+                           72,
+                           buf_j1,
+                           68,
+                           FW_LIGHT,
+                           CRIAR_COR(245, 245, 240),
+                           0);
 
-    sprintf(linha_placar, "%-12s [%02d]   x   [%02d] %12s", n1, pontos_j1, pontos_j2, n2);
-    sprintf(linha_info,
-            "PONG LASER  |  META: %d PTS  |  VELOCIDADE: %3d%%  |  RALLY: %02d",
-            meta_pontos,
-            velocidade_pct,
-            rally);
-
-    tela_escrever_centralizado(tela, 0, linha_placar, COR_PLACAR);
-    tela_escrever_centralizado(tela, 1, linha_info, COR_TITULO);
-}
-
-int tela_exibir_menu(Tela *tela,
-                     const char *titulo,
-                     const char *subtitulo,
-                     const char *opcoes[],
-                     int num_opcoes) {
-    int selecionado;
-    int tecla;
-    int i;
-    int lin_ini;
-    int lin_fim;
-    int col_ini;
-    int col_fim;
-    int cor_item;
-    char buffer[TELA_COLUNAS + 1];
-
-    if (tela == NULL || opcoes == NULL || num_opcoes <= 0) {
-        return -1;
-    }
-
-    selecionado = 0;
-    lin_ini = 3;
-    lin_fim = lin_ini + num_opcoes + 7;
-    if (lin_fim >= tela->linhas - 2) {
-        lin_fim = tela->linhas - 2;
-    }
-    col_ini = 10;
-    col_fim = tela->colunas - 11;
-
-    /* Usa timeout curto no menu para responder rapido sem consumir CPU */
-    tela_configurar_bloqueio(50);
-
-    while (1) {
-        tela_limpar_matriz(tela);
-
-        /* Moldura externa decorativa do terminal */
-        tela_desenhar_retangulo(tela, 0, 0, tela->linhas - 1, tela->colunas - 1, '=', '|', '+', COR_BORDA);
-        tela_escrever_centralizado(tela, 1, "PROJETO PONG LASER - BIBTELA TUI (ANSI C)", COR_TITULO);
-
-        /* Caixa do menu */
-        tela_desenhar_retangulo(tela, lin_ini, col_ini, lin_fim, col_fim, '-', '|', '+', COR_BORDA);
-
-        if (titulo != NULL) {
-            tela_escrever_centralizado(tela, lin_ini + 2, titulo, COR_PLACAR);
-        }
-        if (subtitulo != NULL) {
-            tela_escrever_centralizado(tela, lin_ini + 3, subtitulo, COR_PADRAO);
-        }
-
-        for (i = 0; i < num_opcoes; i++) {
-            if (i == selecionado) {
-                sprintf(buffer, " >> %s << ", opcoes[i]);
-                cor_item = COR_DESTAQUE;
-            } else {
-                sprintf(buffer, "    %s    ", opcoes[i]);
-                cor_item = COR_PADRAO;
-            }
-            tela_escrever_centralizado(tela, lin_ini + 5 + i, buffer, cor_item);
-        }
-
-        tela_escrever_centralizado(tela,
-                                   tela->linhas - 2,
-                                   "[Setas/W/S] Navegar   [Enter] Confirmar   [ESC] Sair",
-                                   COR_TITULO);
-
-        tela_renderizar(tela);
-
-        tecla = tela_capturar_tecla();
-        if (tecla == TECLA_CIMA || tecla == 'w' || tecla == 'W') {
-            selecionado = (selecionado - 1 + num_opcoes) % num_opcoes;
-        } else if (tecla == TECLA_BAIXO || tecla == 's' || tecla == 'S') {
-            selecionado = (selecionado + 1) % num_opcoes;
-        } else if (tecla == TECLA_ENTER || tecla == TECLA_ESPACO) {
-            return selecionado;
-        } else if (tecla == TECLA_ESC || tecla == 'q' || tecla == 'Q') {
-            return -1;
-        }
-    }
+    tela_desenhar_texto_px(centro_x + 30,
+                           24,
+                           100,
+                           72,
+                           buf_j2,
+                           68,
+                           FW_LIGHT,
+                           CRIAR_COR(245, 245, 240),
+                           0);
 }
