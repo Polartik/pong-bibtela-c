@@ -121,6 +121,46 @@ Mantenha o registro da primeira versão no Git/GitHub e aplique as seguintes mel
 
 ---
 
+### Interação #03 — Análise de vídeo em execução, renderização diferencial, `delta time` e `GetAsyncKeyState`
+- **Data:** 30/11/2026 e 09/12/2026
+- **Hora aproximada:** 16:17 (30/11/2026) e 10:28 (09/12/2026) (UTC-3)
+- **Ferramenta / Plataforma:** Antigravity (IDE agêntica)
+- **Modelo / Versão:** Gemini 4 Hydrogen (High) / Gemini 4 Neon (Medium)
+- **Integrante responsável:** Samuel Moreira Alencar
+- **Objetivo:** Diagnosticar o lag observado em vídeo no Windows Terminal, eliminar redesenhos completos por quadro, implementar leitura direta contínua de teclas (`GetAsyncKeyState` + `getch`), adotar física em tempo real (`delta time`) e revisar todos os critérios de avaliação da disciplina e o guia de estudo para a arguição oral.
+
+#### Prompts utilizados na íntegra:
+```text
+Analise o vídeo/relato do jogo em execução e corrija o engasgo (lag/travamento) e o movimento diagonal da bola em C:\Users\Samuel\Desktop\ProgramacaoEstruturada\projeto-ping-pong:
+
+1. Elimine o travamento/lag das raquetes e do loop do jogo:
+   - Substitua ou combine a leitura de entrada para que o movimento das raquetes (P1, P2 e CPU) seja imediato e contínuo sem depender da repetição lenta do teclado do Windows (ex.: usando `GetAsyncKeyState` no Windows em conjunto com `getch` para teclas de controle como pausar/sair/confirmar).
+   - Evite redesenhos pesados desnecessários ou esperas bloqueantes no loop principal; mantenha o ritmo constante e fluido por tempo real (`delta time` ou temporização precisa).
+
+2. Corrija o movimento diagonal da bola para ficar fluido e natural:
+   - Em vez de alternar passos isolados apenas para o lado ou apenas para cima/baixo criando efeito de "escada" travada, atualize as posições contínuas (`x`, `y`) com velocidade proporcional nos dois eixos (compensando a proporção de caractere do terminal) e só arredonde/escreva na matriz da `bibtela` ao desenhar o quadro.
+   - Garanta que colisões com bordas superior/inferior e raquetes invertam corretamente a componente correspondente sem perder fluidez.
+
+3. Finalização, documentação e Git:
+   - Recompile `pong.exe` via `compilar.bat` sem erros ou avisos em ANSI C (`-ansi -Wall -Wextra -pedantic -O2`).
+   - Atualize o `DIARIO_USO_IA.md` registrando esta nova rodada de correção.
+   - Faça commit das alterações preservando o histórico anterior e envie (`git push`) para `origin/main` em https://github.com/Polartik/pong-bibtela-c.git.
+```
+
+```text
+Ainda ficou um pouco bugado e travado a bola. Isso é normal mesmo ou não?
+Além disso analise se o projeto está tudo de acordo com o que o professor pediu para não perdermos pontos.
+Após analisar o projeto, ver se tem alguma possível melhoria de desempenho e correção de bugs, gostaria que fizesse uma explicação de como funciona o projeto como um todo e partes especificas que sejam interessantes, de modo que seja fácil compreender, sem muita enrolação, para caso ele pergunte saibamos responder como aquilo foi implementado.
+```
+
+#### Resultados e validação realizados pela equipe:
+- Substituído o redesenho completo com `erase()` a cada frame em `tela_renderizar` por **renderização diferencial** (buffer sombra `g_ultimo_char` / `g_ultima_cor`), atualizando no terminal apenas as células que realmente mudaram.
+- Adicionadas `tela_tecla_pressionada`, `tela_suporta_leitura_continua`, `tela_tempo_segundos` (`QueryPerformanceCounter` no Windows) e `tela_invalidar_render` na `bibtela`.
+- Atualizado `main.c` para física contínua baseada em `delta time` (unidades por segundo), leitura imediata de raquetes com `GetAsyncKeyState` + `getch` para controles, e espera dinâmica apenas do tempo restante de cada quadro (~60 FPS).
+- Recompilado `pong.exe` via `compilar.bat` sem avisos ou erros e validados os testes unitários da `bibtela`.
+
+---
+
 ## Modelo para Novas Interações (Copiar e Preencher)
 
 Caso algum integrante da equipe realize novas consultas à IA para ajustes, testes ou preparação da arguição oral, adicione uma nova seção abaixo seguindo o modelo:

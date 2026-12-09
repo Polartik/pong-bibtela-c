@@ -46,14 +46,15 @@ A `bibtela` mantém uma matriz lógica de caracteres `char matriz[34][108]` acom
 - `tela_encerrar(void)`: restaura o terminal ao estado normal (`nocbreak`, `echo`, `curs_set(1)`, `endwin`).
 - `tela_configurar_bloqueio(int atraso_ms)`: alterna dinamicamente entre entrada não bloqueante (`nodelay(stdscr, TRUE)` quando `0`, usada durante a partida), espera limitada (`timeout(ms)` quando `> 0`, usada em menus para economizar CPU) e modo bloqueante (`< 0`).
 - `tela_capturar_tecla(void)`: lê uma tecla via `getch()`, ignorando `KEY_RESIZE`, normalizando variações de `Enter` (`\r`, `\n`, `KEY_ENTER`) para `TECLA_ENTER` e retornando `TECLA_NENHUMA` (`ERR`) se nenhuma tecla foi pressionada.
-- `tela_aguardar_ms(int ms)`: pausa a execução em milissegundos usando `napms(ms)` para estabilizar a taxa de quadros (~60 FPS).
+- `tela_tecla_pressionada(int codigo_tecla)` e `tela_suporta_leitura_continua(void)`: permitem leitura contínua em tempo real das teclas de movimentação no Windows (`GetAsyncKeyState`) sem depender do atraso de repetição do sistema operacional.
+- `tela_tempo_segundos(void)` e `tela_aguardar_ms(int ms)`: fornecem relógio de alta precisão (`QueryPerformanceCounter` no Windows) para física por `delta time` e pausa apenas do tempo restante de cada quadro (~60 FPS).
 
 #### Manipulação da matriz e renderização
 - `tela_limpar_matriz(Tela *tela)`: preenche a matriz de caracteres com espaços `' '` e zera a matriz de cores.
 - `tela_definir_caractere(Tela *tela, int linha, int coluna, char ch, int cor)`: grava um caractere e sua cor verificando os limites ativos `[0..linhas-1]` e `[0..colunas-1]` (evitando invasão de memória).
 - `tela_escrever_texto(...)` e `tela_escrever_centralizado(...)`: escrevem textos completos com segurança e alinhamento automático.
 - `tela_desenhar_retangulo(...)` e `tela_desenhar_linha_vertical_pontilhada(...)`: constroem molduras, caixas de menu e a rede central da quadra.
-- `tela_renderizar(const Tela *tela)`: lê `getmaxyx(stdscr, ...)` para calcular os deslocamentos `offset_y` e `offset_x`, centralizando toda a matriz vertical e horizontalmente no terminal com `attron(COLOR_PAIR(...))`, `mvaddch()`, `attroff(...)` e `refresh()`.
+- `tela_renderizar(const Tela *tela)` e `tela_invalidar_render(void)`: centralizam a matriz com `getmaxyx(stdscr, ...)` e usam **renderização diferencial** (buffer sombra) para chamar `mvaddch()` apenas nas células que mudaram desde o quadro anterior, eliminando travamentos no Windows Terminal.
 
 #### Elementos específicos do Pong
 - `tela_inicializar_raquete(...)`: inicializa posição `(x, y)`, altura, cor e símbolo de uma `Raquete`.
@@ -64,11 +65,11 @@ A `bibtela` mantém uma matriz lógica de caracteres `char matriz[34][108]` acom
 
 ### 2. Programa Principal ([`main.c`](main.c))
 - `calcular_limites_quadra` / `inicializar_partida` / `lancar_bola`: adaptam a arena às dimensões da `Tela` e configuram o saque com compensação de proporção `1:2` (`ASPECTO_TERMINAL`).
-- `atualizar_movimento_jogador` / `aplicar_posicao_suave_raquete`: garantem toque unitário preciso e deslize contínuo sem engasgos ao segurar teclas.
+- `mover_raquete_continuo`: converte deslocamentos contínuos baseados em `delta time` (linhas/segundo) para movimentos inteiros validados por `tela_mover_raquete`.
 - `aplicar_rebote_raquete`: calcula o ponto de impacto relativo na raquete para definir o novo ângulo de saída e incrementa gradualmente a velocidade da bola.
-- `atualizar_cpu`: controla a raquete direita com movimento contínuo no modo 1 Jogador em três níveis de dificuldade.
+- `atualizar_cpu`: controla a raquete direita com movimento contínuo baseado em `delta time` no modo 1 Jogador em três níveis de dificuldade.
 - `animar_ponto_lateral`: executa explosão de partículas no ponto de impacto e pisca a borda lateral atingida e o placar quando um ponto é marcado.
-- `atualizar_bola`: executa a física em 4 subpassos por quadro para garantir diagonais contínuas e colisões precisas.
+- `atualizar_bola`: atualiza `x` e `y` continuamente por `delta time`, tratando reflexão exata nas bordas superior/inferior e interseção contínua com as raquetes antes de arredondar para desenhar na matriz.
 - `exibir_pausa`, `exibir_fim_de_partida` e `exibir_instrucoes`: gerenciam telas auxiliares centralizadas e permitem reiniciar ou trocar de modo sem fechar o executável.
 
 ---

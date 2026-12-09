@@ -9,9 +9,25 @@
 #include "bibtela.h"
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
-/* Estado interno para controlar se o suporte a cores foi habilitado */
+#if defined(_WIN32) || defined(__MINGW32__)
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#include <mmsystem.h>
+#endif
+
+/* Estado interno para controlar cores e renderizacao diferencial */
 static int g_cores_ativas = 0;
+static char g_ultimo_char[TELA_MAX_LINHAS][TELA_MAX_COLUNAS];
+static int g_ultima_cor[TELA_MAX_LINHAS][TELA_MAX_COLUNAS];
+static int g_ultimo_offset_y = -1;
+static int g_ultimo_offset_x = -1;
+static int g_ultimas_linhas = -1;
+static int g_ultimas_colunas = -1;
+static int g_render_inicializado = 0;
 
 /*
  * Funcao auxiliar interna: retorna os atributos do curses correspondentes ao
@@ -60,6 +76,25 @@ static void inicializar_cores(void) {
     }
 }
 
+/*
+ * Funcao auxiliar interna: invalida o buffer sombra para forcar redesenho.
+ */
+static void resetar_buffer_sombra(void) {
+    int l;
+    int c;
+
+    for (l = 0; l < TELA_MAX_LINHAS; l++) {
+        for (c = 0; c < TELA_MAX_COLUNAS; c++) {
+            g_ultimo_char[l][c] = '\0';
+            g_ultima_cor[l][c] = -1;
+        }
+    }
+}
+
+void tela_invalidar_render(void) {
+    g_render_inicializado = 0;
+}
+
 void tela_atualizar_dimensoes(Tela *tela) {
     int max_y;
     int max_x;
@@ -99,6 +134,7 @@ void tela_inicializar(Tela *tela, int atraso_ms) {
 
     initscr();
     cbreak();
+    
     noecho();
     keypad(stdscr, TRUE);
     curs_set(0);
@@ -108,6 +144,7 @@ void tela_inicializar(Tela *tela, int atraso_ms) {
 
     tela_atualizar_dimensoes(tela);
     tela_limpar_matriz(tela);
+    tela_invalidar_render();
     clear();
     refresh();
 }
@@ -146,9 +183,79 @@ int tela_capturar_tecla(void) {
     return ch;
 }
 
+int tela_suporta_leitura_continua(void) {
+#if defined(_WIN32) || defined(__MINGW32__)
+    return 1;
+#else
+    return 0;
+#endif
+}
+
+int tela_tecla_pressionada(int codigo_tecla) {
+#if defined(_WIN32) || defined(__MINGW32__)
+    int vk;
+
+    if (codigo_tecla == TECLA_CIMA) {
+        vk = VK_UP;
+    } else if (codigo_tecla == TECLA_BAIXO) {
+        vk = VK_DOWN;
+    } else if (codigo_tecla == TECLA_ESQUERDA) {
+        vk = VK_LEFT;
+    } else if (codigo_tecla == TECLA_DIREITA) {
+        vk = VK_RIGHT;
+    } else if (codigo_tecla == TECLA_ESC) {
+        vk = VK_ESCAPE;
+    } else if (codigo_tecla == TECLA_ESPACO) {
+        vk = VK_SPACE;
+    } else if (codigo_tecla == TECLA_ENTER) {
+        vk = VK_RETURN;
+    } else if (codigo_tecla >= 'a' && codigo_tecla <= 'z') {
+        vk = codigo_tecla - ('a' - 'A');
+    } else {
+        vk = codigo_tecla;
+    }
+
+    return ((GetAsyncKeyState(vk) & 0x8000) != 0) ? 1 : 0;
+#else
+    (void)codigo_tecla;
+    return 0;
+#endif
+}
+
+double tela_tempo_segundos(void) {
+#if defined(_WIN32) || defined(__MINGW32__)
+    static double inverso_freq = 0.0;
+    LARGE_INTEGER freq;
+    LARGE_INTEGER agora;
+    double ticks;
+
+    if (inverso_freq == 0.0) {
+        if (QueryPerformanceFrequency(&freq)) {
+            double f = (double)freq.HighPart * 4294967296.0 + (double)freq.LowPart;
+            if (f > 0.0) {
+                inverso_freq = 1.0 / f;
+            }
+        }
+    }
+
+    if (inverso_freq > 0.0 && QueryPerformanceCounter(&agora)) {
+        ticks = (double)agora.HighPart * 4294967296.0 + (double)agora.LowPart;
+        return ticks * inverso_freq;
+    }
+
+    return (double)GetTickCount() / 1000.0;
+#else
+    return (double)clock() / (double)CLOCKS_PER_SEC;
+#endif
+}
+
 void tela_aguardar_ms(int ms) {
     if (ms > 0) {
+#if defined(_WIN32) || defined(__MINGW32__)
+        Sleep((DWORD)ms);
+#else
         napms(ms);
+#endif
     }
 }
 
@@ -283,7 +390,9 @@ void tela_renderizar(const Tela *tela) {
     int lim_linhas;
     int lim_colunas;
     int cor_atual;
-    chtype attr;
+    int cor_ativa_attr;
+    int houve_alteracao;
+    char ch_atual;
 
     if (tela == NULL) {
         return;
@@ -298,21 +407,54 @@ void tela_renderizar(const Tela *tela) {
     lim_linhas = (tela->linhas < max_y) ? tela->linhas : max_y;
     lim_colunas = (tela->colunas < max_x) ? tela->colunas : max_x;
 
-    erase();
+    houve_alteracao = 0;
 
+    /* So limpa a tela fisica quando a geometria muda ou na primeira exibicao */
+    if (!g_render_inicializado ||
+        offset_y != g_ultimo_offset_y ||
+        offset_x != g_ultimo_offset_x ||
+        lim_linhas != g_ultimas_linhas ||
+        lim_colunas != g_ultimas_colunas) {
+        erase();
+        resetar_buffer_sombra();
+        g_ultimo_offset_y = offset_y;
+        g_ultimo_offset_x = offset_x;
+        g_ultimas_linhas = lim_linhas;
+        g_ultimas_colunas = lim_colunas;
+        g_render_inicializado = 1;
+        houve_alteracao = 1;
+    }
+
+    cor_ativa_attr = -999;
+
+    /* Atualiza apenas celulas alteradas em relacao ao quadro anterior */
     for (l = 0; l < lim_linhas; l++) {
         for (c = 0; c < lim_colunas; c++) {
+            ch_atual = tela->matriz[l][c];
             cor_atual = tela->cores[l][c];
-            attr = obter_atributo_cor(cor_atual);
-            attron(attr);
-            mvaddch(offset_y + l,
-                    offset_x + c,
-                    (chtype)(unsigned char)tela->matriz[l][c]);
-            attroff(attr);
+
+            if (ch_atual != g_ultimo_char[l][c] || cor_atual != g_ultima_cor[l][c]) {
+                if (cor_atual != cor_ativa_attr) {
+                    attrset(obter_atributo_cor(cor_atual));
+                    cor_ativa_attr = cor_atual;
+                }
+                mvaddch(offset_y + l,
+                        offset_x + c,
+                        (chtype)(unsigned char)ch_atual);
+                g_ultimo_char[l][c] = ch_atual;
+                g_ultima_cor[l][c] = cor_atual;
+                houve_alteracao = 1;
+            }
         }
     }
 
-    refresh();
+    if (cor_ativa_attr != -999) {
+        attrset(A_NORMAL);
+    }
+
+    if (houve_alteracao) {
+        refresh();
+    }
 }
 
 void tela_inicializar_raquete(Raquete *raquete,
@@ -447,7 +589,7 @@ int tela_exibir_menu(Tela *tela,
     }
 
     selecionado = 0;
-    tela_configurar_bloqueio(40);
+    tela_configurar_bloqueio(35);
 
     while (1) {
         tela_atualizar_dimensoes(tela);

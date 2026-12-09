@@ -68,7 +68,7 @@ typedef struct {
     char simbolo; /* Caractere que compoe a raquete (ex.: '#' ou '|') */
 } Raquete;
 
-/* --- Funcoes de ciclo de vida e entrada interativa (ncurses/pdcurses) --- */
+/* --- Funcoes de ciclo de vida, tempo real e entrada interativa --- */
 
 /*
  * Inicializa o modo curses, desativa eco de teclas, ativa captura de teclas
@@ -104,9 +104,32 @@ void tela_configurar_bloqueio(int atraso_ms);
 int tela_capturar_tecla(void);
 
 /*
+ * Verifica em tempo real se uma tecla esta pressionada no momento (sem
+ * depender da taxa de repeticao do teclado no Windows via GetAsyncKeyState).
+ * Retorna 1 se pressionada, 0 caso contrario.
+ */
+int tela_tecla_pressionada(int codigo_tecla);
+
+/*
+ * Informa se a leitura direta continua de teclas em tempo real esta disponivel
+ * na plataforma atual (1 no Windows com Win32, 0 caso contrario).
+ */
+int tela_suporta_leitura_continua(void);
+
+/*
+ * Retorna o tempo atual em segundos com alta precisao para calculo de delta time.
+ */
+double tela_tempo_segundos(void);
+
+/*
  * Suspende a execucao pelo tempo informado em milissegundos (controle de FPS).
  */
 void tela_aguardar_ms(int ms);
+
+/*
+ * Forca redesenho completo na proxima chamada de tela_renderizar().
+ */
+void tela_invalidar_render(void);
 
 /* --- Funcoes de manipulacao e renderizacao da matriz de tela --- */
 
@@ -155,8 +178,9 @@ void tela_desenhar_linha_vertical_pontilhada(Tela *tela,
                                              int cor);
 
 /*
- * Transfere o conteudo da matriz logica (caracteres e cores) para o centro da
- * janela real do terminal usando getmaxyx(stdscr, ...) e chama refresh().
+ * Renderiza apenas as celulas modificadas desde o quadro anterior no centro da
+ * janela real do terminal usando getmaxyx(stdscr, ...), evitando redesenhos
+ * completos desnecessarios a cada frame.
  */
 void tela_renderizar(const Tela *tela);
 

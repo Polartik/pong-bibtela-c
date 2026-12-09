@@ -12,27 +12,29 @@
 #include <stdlib.h>
 #include <time.h>
 
-/* Configuracoes da partida */
+/* Configuracoes gerais da partida */
 #define META_PONTOS 7
-#define FRAME_MS 16
-#define RASTRO_MAX 4
+#define ALVO_FRAME_SEG (1.0 / 60.0)
+#define DT_MAXIMO_SEG 0.05
+#define RASTRO_MAX 3
 
 /*
  * Proporcao visual dos caracteres no terminal (~1:2 largura/altura).
- * Compensa o passo vertical para que diagonais tenham movimento natural.
+ * Compensa o eixo vertical para que diagonais tenham inclinacao natural.
  */
 #define ASPECTO_TERMINAL 0.50
 
-/* Parametros de fisica da bola ajustados para ~60 FPS */
-#define VELOCIDADE_VISUAL_BASE 0.62
+/* Velocidades em unidades por segundo (independentes do FPS via delta time) */
+#define VELOCIDADE_BOLA_SEG 44.0
 #define INCREMENTO_VELOCIDADE 0.07
 #define FATOR_VELOCIDADE_MAX 1.85
-#define ANGULO_MAX_RAD 0.88
+#define ANGULO_MAX_RAD 0.85
 
-/* Parametros de suavizacao da movimentacao das raquetes */
-#define VELOCIDADE_RAQUETE_JOGADOR 0.60
-#define JANELA_REPETICAO_FRAMES 6
-#define DURACAO_IMPULSO_FRAMES 4
+/* Velocidade das raquetes em linhas por segundo */
+#define VELOCIDADE_RAQUETE_JOGADOR_SEG 26.0
+#define VELOCIDADE_CPU_FACIL_SEG 14.0
+#define VELOCIDADE_CPU_MEDIO_SEG 21.0
+#define VELOCIDADE_CPU_DIFICIL_SEG 30.0
 
 typedef enum {
     MODO_CPU_FACIL = 0,
@@ -64,13 +66,6 @@ typedef struct {
 } LimitesQuadra;
 
 typedef struct {
-    int dir_atual;
-    int frames_sem_tecla;
-    int impulso_frames;
-    double y_acumulado;
-} ControleSuave;
-
-typedef struct {
     double x;
     double y;
     double vx;
@@ -86,18 +81,17 @@ typedef struct {
     LimitesQuadra lim;
     Raquete raquete_j1;
     Raquete raquete_j2;
-    ControleSuave ctrl_j1;
-    ControleSuave ctrl_j2;
-    double cpu_y_acumulado;
+    double y_j1_continuo;
+    double y_j2_continuo;
     Bola bola;
     int pontos_j1;
     int pontos_j2;
     int rally_atual;
     int maior_rally;
     int maior_velocidade_pct;
-    int ia_tick;
-    int flash_borda_sup;
-    int flash_borda_inf;
+    double tempo_ia;
+    double flash_borda_sup;
+    double flash_borda_inf;
 } EstadoPartida;
 
 /*
@@ -160,8 +154,8 @@ static void registrar_rastro_bola(Bola *bola, int pos_x, int pos_y) {
 }
 
 /*
- * Reposiciona a bola no centro da quadra e define direcao e angulo inicial
- * compensando a proporcao dos caracteres do terminal.
+ * Reposiciona a bola no centro da quadra e define velocidade continua nos dois
+ * eixos (em celulas/segundo), compensando a proporcao dos caracteres.
  */
 static void lancar_bola(Bola *bola, const LimitesQuadra *lim, int direcao_horizontal) {
     double angulo;
@@ -171,24 +165,14 @@ static void lancar_bola(Bola *bola, const LimitesQuadra *lim, int direcao_horizo
     bola->y = (double)lim->meio_lin;
     bola->fator_velocidade = 1.0;
 
-    /* Angulo visual entre 18 e 38 graus para evitar trajetoria plana */
-    angulo = ((double)(18 + (rand() % 21))) * 3.14159265 / 180.0;
+    /* Angulo visual entre 20 e 40 graus para diagonais naturais */
+    angulo = ((double)(20 + (rand() % 21))) * 3.14159265 / 180.0;
     sinal_vertical = (rand() % 2 == 0) ? 1 : -1;
 
-    bola->vx = (double)direcao_horizontal * VELOCIDADE_VISUAL_BASE * cos(angulo);
-    bola->vy = (double)sinal_vertical * VELOCIDADE_VISUAL_BASE * sin(angulo) * ASPECTO_TERMINAL;
+    bola->vx = (double)direcao_horizontal * VELOCIDADE_BOLA_SEG * cos(angulo);
+    bola->vy = (double)sinal_vertical * VELOCIDADE_BOLA_SEG * sin(angulo) * ASPECTO_TERMINAL;
 
     limpar_rastro_bola(bola);
-}
-
-/*
- * Zera o estado de suavizacao de entrada de uma raquete.
- */
-static void inicializar_controle_suave(ControleSuave *ctrl, int y_inicial) {
-    ctrl->dir_atual = 0;
-    ctrl->frames_sem_tecla = JANELA_REPETICAO_FRAMES + 1;
-    ctrl->impulso_frames = 0;
-    ctrl->y_acumulado = (double)y_inicial;
 }
 
 /*
@@ -205,9 +189,9 @@ static void inicializar_partida(const Tela *tela, EstadoPartida *estado, ModoJog
     estado->rally_atual = 0;
     estado->maior_rally = 0;
     estado->maior_velocidade_pct = 100;
-    estado->ia_tick = 0;
-    estado->flash_borda_sup = 0;
-    estado->flash_borda_inf = 0;
+    estado->tempo_ia = 0.0;
+    estado->flash_borda_sup = 0.0;
+    estado->flash_borda_inf = 0.0;
 
     y_inicial = estado->lim.meio_lin - (estado->lim.raquete_altura / 2);
     tela_inicializar_raquete(&estado->raquete_j1,
@@ -223,9 +207,8 @@ static void inicializar_partida(const Tela *tela, EstadoPartida *estado, ModoJog
                              COR_RAQUETE_2,
                              '#');
 
-    inicializar_controle_suave(&estado->ctrl_j1, y_inicial);
-    inicializar_controle_suave(&estado->ctrl_j2, y_inicial);
-    estado->cpu_y_acumulado = (double)y_inicial;
+    estado->y_j1_continuo = (double)y_inicial;
+    estado->y_j2_continuo = (double)y_inicial;
 
     lancar_bola(&estado->bola, &estado->lim, (rand() % 2 == 0) ? 1 : -1);
 }
@@ -247,7 +230,7 @@ static const char *obter_nome_j2(ModoJogo modo) {
 }
 
 /*
- * Desenha o rastro de movimento e a bola na matriz da tela.
+ * Arredonda a posicao continua da bola apenas no momento de desenhar na matriz.
  */
 static void desenhar_bola_com_rastro(Tela *tela, const Bola *bola) {
     int i;
@@ -270,8 +253,7 @@ static void desenhar_bola_com_rastro(Tela *tela, const Bola *bola) {
 }
 
 /*
- * Renderiza toda a cena da partida (com controle de cores do placar e exibicao
- * opcional da bola para reaproveitamento durante a animacao de ponto).
+ * Renderiza toda a cena da partida na matriz logica da bibtela.
  */
 static void desenhar_cena_completa(Tela *tela,
                                    const EstadoPartida *estado,
@@ -307,12 +289,12 @@ static void desenhar_cena_completa(Tela *tela,
                             COR_BORDA);
 
     /* Efeito visual breve ao quicar nas bordas superior ou inferior */
-    if (estado->flash_borda_sup > 0) {
+    if (estado->flash_borda_sup > 0.0) {
         for (c = estado->lim.quadra_col_ini + 1; c < estado->lim.quadra_col_fim; c++) {
             tela_definir_caractere(tela, estado->lim.quadra_lin_ini, c, '=', COR_PLACAR);
         }
     }
-    if (estado->flash_borda_inf > 0) {
+    if (estado->flash_borda_inf > 0.0) {
         for (c = estado->lim.quadra_col_ini + 1; c < estado->lim.quadra_col_fim; c++) {
             tela_definir_caractere(tela, estado->lim.quadra_lin_fim, c, '=', COR_PLACAR);
         }
@@ -354,62 +336,37 @@ static void desenhar_cena_partida(Tela *tela, const EstadoPartida *estado) {
 }
 
 /*
- * Sincroniza uma posicao continua em ponto flutuante com a raquete inteira,
- * usando tela_mover_raquete para manter o respeito aos limites da arena.
+ * Sincroniza uma posicao continua (double) com a raquete inteira, utilizando
+ * tela_mover_raquete para garantir que ela nunca ultrapasse os limites.
  */
-static void aplicar_posicao_suave_raquete(Raquete *raquete,
-                                          double *y_acum,
-                                          int lin_min,
-                                          int lin_max) {
+static void mover_raquete_continuo(Raquete *raquete,
+                                   double *y_continuo,
+                                   int direcao,
+                                   double velocidade_seg,
+                                   double dt,
+                                   int lin_min,
+                                   int lin_max) {
+    int y_maximo;
     int alvo_y;
     int delta;
-    int y_maximo;
 
-    y_maximo = lin_max - raquete->altura + 1;
-    if (*y_acum < (double)lin_min) {
-        *y_acum = (double)lin_min;
-    } else if (*y_acum > (double)y_maximo) {
-        *y_acum = (double)y_maximo;
+    if (direcao == 0) {
+        return;
     }
 
-    alvo_y = (int)(*y_acum + 0.5);
+    y_maximo = lin_max - raquete->altura + 1;
+    *y_continuo += (double)direcao * velocidade_seg * dt;
+
+    if (*y_continuo < (double)lin_min) {
+        *y_continuo = (double)lin_min;
+    } else if (*y_continuo > (double)y_maximo) {
+        *y_continuo = (double)y_maximo;
+    }
+
+    alvo_y = (int)(*y_continuo + 0.5);
     delta = alvo_y - raquete->y;
     if (delta != 0) {
         tela_mover_raquete(raquete, delta, lin_min, lin_max);
-    }
-}
-
-/*
- * Atualiza o movimento suave da raquete de um jogador:
- * - Toque unico move imediatamente 1 linha sem passar do ponto.
- * - Tecla pressionada continuamente mantem deslize fluido entre repeticoes do SO.
- */
-static void atualizar_movimento_jogador(Raquete *raquete,
-                                        ControleSuave *ctrl,
-                                        int direcao_recebida,
-                                        int lin_min,
-                                        int lin_max) {
-    if (direcao_recebida != 0) {
-        if (ctrl->dir_atual == direcao_recebida &&
-            ctrl->frames_sem_tecla <= JANELA_REPETICAO_FRAMES) {
-            ctrl->impulso_frames = DURACAO_IMPULSO_FRAMES;
-        } else {
-            tela_mover_raquete(raquete, direcao_recebida, lin_min, lin_max);
-            ctrl->y_acumulado = (double)raquete->y;
-            ctrl->impulso_frames = 0;
-        }
-        ctrl->dir_atual = direcao_recebida;
-        ctrl->frames_sem_tecla = 0;
-    } else {
-        if (ctrl->frames_sem_tecla <= JANELA_REPETICAO_FRAMES) {
-            ctrl->frames_sem_tecla++;
-        }
-    }
-
-    if (ctrl->impulso_frames > 0) {
-        ctrl->y_acumulado += (double)ctrl->dir_atual * VELOCIDADE_RAQUETE_JOGADOR;
-        aplicar_posicao_suave_raquete(raquete, &ctrl->y_acumulado, lin_min, lin_max);
-        ctrl->impulso_frames--;
     }
 }
 
@@ -436,14 +393,14 @@ static void aplicar_rebote_raquete(EstadoPartida *estado,
         impacto_rel = 1.0;
     }
 
-    /* Evita rebotes 100% horizontais monotonos mantendo um desvio sutil no centro */
+    /* Evita rebotes 100% horizontais monotonos mantendo um leve desvio */
     if (fabs(impacto_rel) < 0.08) {
-        impacto_rel = (estado->bola.vy >= 0.0) ? 0.12 : -0.12;
+        impacto_rel = (estado->bola.vy >= 0.0) ? 0.14 : -0.14;
     }
 
     angulo = impacto_rel * ANGULO_MAX_RAD;
-    estado->bola.vx = (double)nova_direcao_x * VELOCIDADE_VISUAL_BASE * cos(angulo);
-    estado->bola.vy = VELOCIDADE_VISUAL_BASE * sin(angulo) * ASPECTO_TERMINAL;
+    estado->bola.vx = (double)nova_direcao_x * VELOCIDADE_BOLA_SEG * cos(angulo);
+    estado->bola.vy = VELOCIDADE_BOLA_SEG * sin(angulo) * ASPECTO_TERMINAL;
 
     if (estado->bola.fator_velocidade < FATOR_VELOCIDADE_MAX) {
         estado->bola.fator_velocidade += INCREMENTO_VELOCIDADE;
@@ -464,55 +421,55 @@ static void aplicar_rebote_raquete(EstadoPartida *estado,
 }
 
 /*
- * Controla a movimentacao continua da CPU de acordo com a dificuldade.
+ * Controla a movimentacao continua da CPU em tempo real (delta time).
  */
-static void atualizar_cpu(EstadoPartida *estado) {
+static void atualizar_cpu(EstadoPartida *estado, double dt) {
     double centro_cpu;
     double alvo_y;
-    double passo_cpu;
+    double vel_cpu;
     int coluna_ativacao;
-    int margem_erro;
+    int dir_cpu;
 
-    estado->ia_tick++;
+    estado->tempo_ia += dt;
 
     if (estado->modo == MODO_CPU_FACIL) {
-        passo_cpu = 0.25;
+        vel_cpu = VELOCIDADE_CPU_FACIL_SEG;
         coluna_ativacao = estado->lim.meio_col + 4;
-        margem_erro = 1;
     } else if (estado->modo == MODO_CPU_MEDIO) {
-        passo_cpu = 0.39;
+        vel_cpu = VELOCIDADE_CPU_MEDIO_SEG;
         coluna_ativacao = estado->lim.meio_col - 12;
-        margem_erro = 0;
     } else {
-        passo_cpu = 0.56;
+        vel_cpu = VELOCIDADE_CPU_DIFICIL_SEG;
         coluna_ativacao = estado->lim.arena_col_min;
-        margem_erro = 0;
     }
 
-    centro_cpu = estado->cpu_y_acumulado + ((double)(estado->raquete_j2.altura - 1) / 2.0);
+    centro_cpu = estado->y_j2_continuo + ((double)(estado->raquete_j2.altura - 1) / 2.0);
 
     if (estado->bola.vx > 0.0 && estado->bola.x >= (double)coluna_ativacao) {
         alvo_y = estado->bola.y;
         if (estado->modo == MODO_CPU_DIFICIL) {
-            alvo_y += estado->bola.vy * 4.0;
-        }
-        if (margem_erro > 0) {
-            alvo_y += ((estado->ia_tick / 20) % 2 == 0) ? 1.0 : -1.0;
+            alvo_y += estado->bola.vy * 0.08;
+        } else if (estado->modo == MODO_CPU_FACIL) {
+            alvo_y += sin(estado->tempo_ia * 3.0) * 1.2;
         }
     } else {
         alvo_y = (double)estado->lim.meio_lin;
     }
 
+    dir_cpu = 0;
     if (alvo_y < centro_cpu - 0.35) {
-        estado->cpu_y_acumulado -= passo_cpu;
+        dir_cpu = -1;
     } else if (alvo_y > centro_cpu + 0.35) {
-        estado->cpu_y_acumulado += passo_cpu;
+        dir_cpu = 1;
     }
 
-    aplicar_posicao_suave_raquete(&estado->raquete_j2,
-                                  &estado->cpu_y_acumulado,
-                                  estado->lim.arena_lin_min,
-                                  estado->lim.arena_lin_max);
+    mover_raquete_continuo(&estado->raquete_j2,
+                           &estado->y_j2_continuo,
+                           dir_cpu,
+                           vel_cpu,
+                           dt,
+                           estado->lim.arena_lin_min,
+                           estado->lim.arena_lin_max);
 }
 
 /*
@@ -591,7 +548,6 @@ static void animar_ponto_lateral(Tela *tela,
             }
         }
 
-        /* Mensagem central destacada enquanto pisca o placar */
         if (frame >= 2) {
             tela_escrever_centralizado(tela,
                                        estado->lim.meio_lin - 1,
@@ -600,144 +556,165 @@ static void animar_ponto_lateral(Tela *tela,
         }
 
         tela_renderizar(tela);
-        tela_aguardar_ms(45);
+        tela_aguardar_ms(38);
     }
 
-    /* Limpa teclas pressionadas durante a animacao para evitar movimentos acidentais */
+    /* Limpa teclas acumuladas durante a animacao */
     while (tela_capturar_tecla() != TECLA_NENHUMA) {
     }
 }
 
 /*
- * Atualiza a fisica da bola com subpassos para manter diagonais continuas e
- * colisoes precisas em altas velocidades.
+ * Atualiza as posicoes continuas (x, y) da bola com delta time, tratando
+ * reflexao exata nas bordas superior/inferior, intersecao continua com as
+ * raquetes e pontuacao nas laterais.
+ * Retorna 1 se houve pontuacao (para resetar o relogio de delta time), 0 caso contrario.
  */
-static void atualizar_bola(Tela *tela, EstadoPartida *estado) {
-    int passo;
-    double sub_vx;
-    double sub_vy;
-    int col_bola;
-    int lin_bola;
-    int r1_topo;
-    int r1_base;
-    int r2_topo;
-    int r2_base;
+static int atualizar_bola(Tela *tela, EstadoPartida *estado, double dt) {
+    double x_ant;
+    double y_ant;
+    double lim_sup;
+    double lim_inf;
+    double t;
+    double y_impacto;
     int impacto_y;
 
-    if (estado->flash_borda_sup > 0) {
-        estado->flash_borda_sup--;
-    }
-    if (estado->flash_borda_inf > 0) {
-        estado->flash_borda_inf--;
-    }
-
-    sub_vx = (estado->bola.vx * estado->bola.fator_velocidade) * 0.25;
-    sub_vy = (estado->bola.vy * estado->bola.fator_velocidade) * 0.25;
-
-    for (passo = 0; passo < 4; passo++) {
-        estado->bola.x += sub_vx;
-        estado->bola.y += sub_vy;
-
-        /* Colisao com borda superior e inferior */
-        if (estado->bola.y <= (double)estado->lim.arena_lin_min) {
-            estado->bola.y = (double)estado->lim.arena_lin_min;
-            estado->bola.vy = fabs(estado->bola.vy);
-            sub_vy = fabs(sub_vy);
-            estado->flash_borda_sup = 5;
-        } else if (estado->bola.y >= (double)estado->lim.arena_lin_max) {
-            estado->bola.y = (double)estado->lim.arena_lin_max;
-            estado->bola.vy = -fabs(estado->bola.vy);
-            sub_vy = -fabs(sub_vy);
-            estado->flash_borda_inf = 5;
+    if (estado->flash_borda_sup > 0.0) {
+        estado->flash_borda_sup -= dt;
+        if (estado->flash_borda_sup < 0.0) {
+            estado->flash_borda_sup = 0.0;
         }
+    }
+    if (estado->flash_borda_inf > 0.0) {
+        estado->flash_borda_inf -= dt;
+        if (estado->flash_borda_inf < 0.0) {
+            estado->flash_borda_inf = 0.0;
+        }
+    }
 
-        col_bola = (int)(estado->bola.x + 0.5);
-        lin_bola = (int)(estado->bola.y + 0.5);
+    x_ant = estado->bola.x;
+    y_ant = estado->bola.y;
 
-        /* Colisao com a raquete do Jogador 1 (esquerda) */
-        r1_topo = estado->raquete_j1.y;
-        r1_base = estado->raquete_j1.y + estado->raquete_j1.altura - 1;
-        if (estado->bola.vx < 0.0 &&
-            col_bola <= estado->raquete_j1.x + 1 &&
-            col_bola >= estado->raquete_j1.x &&
-            lin_bola >= r1_topo - 1 &&
-            lin_bola <= r1_base + 1) {
-            estado->bola.x = (double)(estado->raquete_j1.x + 1);
+    /* Atualiza os dois eixos proporcionalmente no mesmo passo continuo */
+    estado->bola.x += estado->bola.vx * estado->bola.fator_velocidade * dt;
+    estado->bola.y += estado->bola.vy * estado->bola.fator_velocidade * dt;
+
+    /* Reflexao continua nas bordas superior e inferior */
+    lim_sup = (double)estado->lim.arena_lin_min;
+    lim_inf = (double)estado->lim.arena_lin_max;
+
+    if (estado->bola.y < lim_sup) {
+        estado->bola.y = lim_sup + (lim_sup - estado->bola.y);
+        estado->bola.vy = fabs(estado->bola.vy);
+        estado->flash_borda_sup = 0.12;
+    } else if (estado->bola.y > lim_inf) {
+        estado->bola.y = lim_inf - (estado->bola.y - lim_inf);
+        estado->bola.vy = -fabs(estado->bola.vy);
+        estado->flash_borda_inf = 0.12;
+    }
+
+    /* Colisao continua com a raquete do Jogador 1 (esquerda) */
+    if (estado->bola.vx < 0.0 &&
+        x_ant >= (double)estado->raquete_j1.x &&
+        estado->bola.x <= (double)estado->raquete_j1.x + 0.8) {
+        t = (x_ant != estado->bola.x)
+                ? (((double)estado->raquete_j1.x + 0.8 - x_ant) / (estado->bola.x - x_ant))
+                : 0.0;
+        if (t < 0.0) {
+            t = 0.0;
+        } else if (t > 1.0) {
+            t = 1.0;
+        }
+        y_impacto = y_ant + (estado->bola.y - y_ant) * t;
+
+        if (y_impacto >= (double)estado->raquete_j1.y - 0.65 &&
+            y_impacto <= (double)(estado->raquete_j1.y + estado->raquete_j1.altura - 1) + 0.65) {
+            estado->bola.x = (double)estado->raquete_j1.x + 1.0;
+            estado->bola.y = y_impacto;
             aplicar_rebote_raquete(estado, &estado->raquete_j1, 1);
-            break;
         }
+    }
 
-        /* Colisao com a raquete do Jogador 2 / CPU (direita) */
-        r2_topo = estado->raquete_j2.y;
-        r2_base = estado->raquete_j2.y + estado->raquete_j2.altura - 1;
-        if (estado->bola.vx > 0.0 &&
-            col_bola >= estado->raquete_j2.x - 1 &&
-            col_bola <= estado->raquete_j2.x &&
-            lin_bola >= r2_topo - 1 &&
-            lin_bola <= r2_base + 1) {
-            estado->bola.x = (double)(estado->raquete_j2.x - 1);
+    /* Colisao continua com a raquete do Jogador 2 / CPU (direita) */
+    if (estado->bola.vx > 0.0 &&
+        x_ant <= (double)estado->raquete_j2.x &&
+        estado->bola.x >= (double)estado->raquete_j2.x - 0.8) {
+        t = (x_ant != estado->bola.x)
+                ? (((double)estado->raquete_j2.x - 0.8 - x_ant) / (estado->bola.x - x_ant))
+                : 0.0;
+        if (t < 0.0) {
+            t = 0.0;
+        } else if (t > 1.0) {
+            t = 1.0;
+        }
+        y_impacto = y_ant + (estado->bola.y - y_ant) * t;
+
+        if (y_impacto >= (double)estado->raquete_j2.y - 0.65 &&
+            y_impacto <= (double)(estado->raquete_j2.y + estado->raquete_j2.altura - 1) + 0.65) {
+            estado->bola.x = (double)estado->raquete_j2.x - 1.0;
+            estado->bola.y = y_impacto;
             aplicar_rebote_raquete(estado, &estado->raquete_j2, -1);
-            break;
+        }
+    }
+
+    /* Pontuacao na lateral esquerda (ponto do J2/CPU) */
+    if (estado->bola.x <= (double)estado->lim.arena_col_min) {
+        impacto_y = (int)(estado->bola.y + 0.5);
+        if (impacto_y < estado->lim.arena_lin_min) {
+            impacto_y = estado->lim.arena_lin_min;
+        } else if (impacto_y > estado->lim.arena_lin_max) {
+            impacto_y = estado->lim.arena_lin_max;
         }
 
-        /* Pontuacao na lateral esquerda (ponto do J2/CPU) */
-        if (estado->bola.x <= (double)estado->lim.arena_col_min) {
-            impacto_y = lin_bola;
-            if (impacto_y < estado->lim.arena_lin_min) {
-                impacto_y = estado->lim.arena_lin_min;
-            } else if (impacto_y > estado->lim.arena_lin_max) {
-                impacto_y = estado->lim.arena_lin_max;
-            }
+        estado->pontos_j2++;
+        estado->rally_atual = 0;
 
-            estado->pontos_j2++;
-            estado->rally_atual = 0;
+        animar_ponto_lateral(tela,
+                             estado,
+                             estado->lim.arena_col_min,
+                             impacto_y,
+                             0,
+                             COR_RAQUETE_2,
+                             (estado->modo == MODO_2_JOGADORES)
+                                 ? "+1 PONTO PARA JOGADOR 2!"
+                                 : "+1 PONTO PARA A CPU!");
 
-            animar_ponto_lateral(tela,
-                                 estado,
-                                 estado->lim.arena_col_min,
-                                 impacto_y,
-                                 0,
-                                 COR_RAQUETE_2,
-                                 (estado->modo == MODO_2_JOGADORES)
-                                     ? "+1 PONTO PARA JOGADOR 2!"
-                                     : "+1 PONTO PARA A CPU!");
+        if (estado->pontos_j2 < META_PONTOS) {
+            lancar_bola(&estado->bola, &estado->lim, -1);
+        }
+        return 1;
+    }
 
-            if (estado->pontos_j2 < META_PONTOS) {
-                lancar_bola(&estado->bola, &estado->lim, -1);
-            }
-            return;
+    /* Pontuacao na lateral direita (ponto do J1) */
+    if (estado->bola.x >= (double)estado->lim.arena_col_max) {
+        impacto_y = (int)(estado->bola.y + 0.5);
+        if (impacto_y < estado->lim.arena_lin_min) {
+            impacto_y = estado->lim.arena_lin_min;
+        } else if (impacto_y > estado->lim.arena_lin_max) {
+            impacto_y = estado->lim.arena_lin_max;
         }
 
-        /* Pontuacao na lateral direita (ponto do J1) */
-        if (estado->bola.x >= (double)estado->lim.arena_col_max) {
-            impacto_y = lin_bola;
-            if (impacto_y < estado->lim.arena_lin_min) {
-                impacto_y = estado->lim.arena_lin_min;
-            } else if (impacto_y > estado->lim.arena_lin_max) {
-                impacto_y = estado->lim.arena_lin_max;
-            }
+        estado->pontos_j1++;
+        estado->rally_atual = 0;
 
-            estado->pontos_j1++;
-            estado->rally_atual = 0;
+        animar_ponto_lateral(tela,
+                             estado,
+                             estado->lim.arena_col_max,
+                             impacto_y,
+                             1,
+                             COR_RAQUETE_1,
+                             "+1 PONTO PARA JOGADOR 1!");
 
-            animar_ponto_lateral(tela,
-                                 estado,
-                                 estado->lim.arena_col_max,
-                                 impacto_y,
-                                 1,
-                                 COR_RAQUETE_1,
-                                 "+1 PONTO PARA JOGADOR 1!");
-
-            if (estado->pontos_j1 < META_PONTOS) {
-                lancar_bola(&estado->bola, &estado->lim, 1);
-            }
-            return;
+        if (estado->pontos_j1 < META_PONTOS) {
+            lancar_bola(&estado->bola, &estado->lim, 1);
         }
+        return 1;
     }
 
     registrar_rastro_bola(&estado->bola,
                           (int)(estado->bola.x + 0.5),
                           (int)(estado->bola.y + 0.5));
+    return 0;
 }
 
 /*
@@ -754,7 +731,7 @@ static int exibir_pausa(Tela *tela, const EstadoPartida *estado) {
     col_ini = estado->lim.meio_col - 22;
     col_fim = estado->lim.meio_col + 22;
 
-    tela_configurar_bloqueio(40);
+    tela_configurar_bloqueio(35);
 
     while (1) {
         desenhar_cena_partida(tela, estado);
@@ -821,7 +798,7 @@ static AcaoPosPartida exibir_fim_de_partida(Tela *tela, const EstadoPartida *est
             estado->maior_velocidade_pct);
 
     selecionado = 0;
-    tela_configurar_bloqueio(40);
+    tela_configurar_bloqueio(35);
 
     while (1) {
         tela_atualizar_dimensoes(tela);
@@ -896,7 +873,7 @@ static AcaoPosPartida exibir_fim_de_partida(Tela *tela, const EstadoPartida *est
 }
 
 /*
- * Executa o laco principal (~60 FPS) de uma partida interativa de Pong.
+ * Executa o laco principal em tempo real (~60 FPS com delta time) de uma partida.
  */
 static AcaoPosPartida executar_partida(Tela *tela, ModoJogo modo) {
     EstadoPartida estado;
@@ -905,74 +882,143 @@ static AcaoPosPartida executar_partida(Tela *tela, ModoJogo modo) {
     int dir_j1;
     int dir_j2;
     int acao_pausa;
+    int usa_leitura_continua;
+    int marcou_ponto;
+    double tempo_anterior;
+    double tempo_atual;
+    double dt;
+    double gasto_quadro;
+    int restante_ms;
 
     tela_atualizar_dimensoes(tela);
     inicializar_partida(tela, &estado, modo);
     tela_configurar_bloqueio(0);
 
+    usa_leitura_continua = tela_suporta_leitura_continua();
+    tempo_anterior = tela_tempo_segundos();
+
     while (1) {
+        tempo_atual = tela_tempo_segundos();
+        dt = tempo_atual - tempo_anterior;
+        tempo_anterior = tempo_atual;
+
+        if (dt < 0.0) {
+            dt = 0.0;
+        } else if (dt > DT_MAXIMO_SEG) {
+            dt = DT_MAXIMO_SEG;
+        }
+
         dir_j1 = 0;
         dir_j2 = 0;
         lidos = 0;
 
-        /* Drena teclas pendentes no quadro para movimentar ambas as raquetes */
+        /* Leitura de controle via getch() (pausa/menu) e fallback em sistemas Unix */
         while (lidos < 16 && (tecla = tela_capturar_tecla()) != TECLA_NENHUMA) {
             lidos++;
 
-            if (tecla == 'w' || tecla == 'W') {
-                dir_j1 = -1;
-            } else if (tecla == 's' || tecla == 'S') {
-                dir_j1 = 1;
-            } else if (tecla == TECLA_CIMA) {
-                if (estado.modo == MODO_2_JOGADORES) {
-                    dir_j2 = -1;
-                } else {
-                    dir_j1 = -1;
-                }
-            } else if (tecla == TECLA_BAIXO) {
-                if (estado.modo == MODO_2_JOGADORES) {
-                    dir_j2 = 1;
-                } else {
-                    dir_j1 = 1;
-                }
-            } else if (tecla == 'p' || tecla == 'P') {
+            if (tecla == 'p' || tecla == 'P') {
                 acao_pausa = exibir_pausa(tela, &estado);
                 if (acao_pausa == 1) {
                     inicializar_partida(tela, &estado, modo);
-                    break;
                 } else if (acao_pausa == 2) {
                     return ACAO_MENU;
                 }
+                tempo_anterior = tela_tempo_segundos();
+                break;
             } else if (tecla == 'q' || tecla == 'Q' || tecla == TECLA_ESC) {
                 return ACAO_MENU;
+            } else if (!usa_leitura_continua) {
+                if (tecla == 'w' || tecla == 'W') {
+                    dir_j1 = -1;
+                } else if (tecla == 's' || tecla == 'S') {
+                    dir_j1 = 1;
+                } else if (tecla == TECLA_CIMA) {
+                    if (estado.modo == MODO_2_JOGADORES) {
+                        dir_j2 = -1;
+                    } else {
+                        dir_j1 = -1;
+                    }
+                } else if (tecla == TECLA_BAIXO) {
+                    if (estado.modo == MODO_2_JOGADORES) {
+                        dir_j2 = 1;
+                    } else {
+                        dir_j1 = 1;
+                    }
+                }
             }
         }
 
-        atualizar_movimento_jogador(&estado.raquete_j1,
-                                    &estado.ctrl_j1,
-                                    dir_j1,
-                                    estado.lim.arena_lin_min,
-                                    estado.lim.arena_lin_max);
+        /* No Windows, leitura direta em tempo real elimina atraso de repeticao do SO */
+        if (usa_leitura_continua) {
+            if (tela_tecla_pressionada('W')) {
+                dir_j1 -= 1;
+            }
+            if (tela_tecla_pressionada('S')) {
+                dir_j1 += 1;
+            }
 
-        if (estado.modo == MODO_2_JOGADORES) {
-            atualizar_movimento_jogador(&estado.raquete_j2,
-                                        &estado.ctrl_j2,
-                                        dir_j2,
-                                        estado.lim.arena_lin_min,
-                                        estado.lim.arena_lin_max);
-        } else {
-            atualizar_cpu(&estado);
+            if (estado.modo == MODO_2_JOGADORES) {
+                if (tela_tecla_pressionada(TECLA_CIMA)) {
+                    dir_j2 -= 1;
+                }
+                if (tela_tecla_pressionada(TECLA_BAIXO)) {
+                    dir_j2 += 1;
+                }
+            } else {
+                if (tela_tecla_pressionada(TECLA_CIMA)) {
+                    dir_j1 -= 1;
+                }
+                if (tela_tecla_pressionada(TECLA_BAIXO)) {
+                    dir_j1 += 1;
+                }
+                if (dir_j1 < -1) {
+                    dir_j1 = -1;
+                } else if (dir_j1 > 1) {
+                    dir_j1 = 1;
+                }
+            }
         }
 
-        atualizar_bola(tela, &estado);
+        mover_raquete_continuo(&estado.raquete_j1,
+                               &estado.y_j1_continuo,
+                               dir_j1,
+                               VELOCIDADE_RAQUETE_JOGADOR_SEG,
+                               dt,
+                               estado.lim.arena_lin_min,
+                               estado.lim.arena_lin_max);
 
-        if (estado.pontos_j1 >= META_PONTOS || estado.pontos_j2 >= META_PONTOS) {
-            return exibir_fim_de_partida(tela, &estado);
+        if (estado.modo == MODO_2_JOGADORES) {
+            mover_raquete_continuo(&estado.raquete_j2,
+                                   &estado.y_j2_continuo,
+                                   dir_j2,
+                                   VELOCIDADE_RAQUETE_JOGADOR_SEG,
+                                   dt,
+                                   estado.lim.arena_lin_min,
+                                   estado.lim.arena_lin_max);
+        } else {
+            atualizar_cpu(&estado, dt);
+        }
+
+        marcou_ponto = atualizar_bola(tela, &estado, dt);
+        if (marcou_ponto) {
+            if (estado.pontos_j1 >= META_PONTOS || estado.pontos_j2 >= META_PONTOS) {
+                return exibir_fim_de_partida(tela, &estado);
+            }
+            tempo_anterior = tela_tempo_segundos();
+            continue;
         }
 
         desenhar_cena_partida(tela, &estado);
         tela_renderizar(tela);
-        tela_aguardar_ms(FRAME_MS);
+
+        /* Dorme apenas o tempo restante do quadro para manter ~60 FPS constantes */
+        gasto_quadro = tela_tempo_segundos() - tempo_atual;
+        if (gasto_quadro < ALVO_FRAME_SEG) {
+            restante_ms = (int)((ALVO_FRAME_SEG - gasto_quadro) * 1000.0);
+            if (restante_ms > 0) {
+                tela_aguardar_ms(restante_ms);
+            }
+        }
     }
 }
 
@@ -984,7 +1030,7 @@ static void exibir_instrucoes(Tela *tela) {
     int base_y;
     int col_ini;
 
-    tela_configurar_bloqueio(40);
+    tela_configurar_bloqueio(35);
 
     while (1) {
         tela_atualizar_dimensoes(tela);
