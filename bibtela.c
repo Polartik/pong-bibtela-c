@@ -290,43 +290,50 @@ void tela_definir_caractere(Tela *tela, int linha, int coluna, char ch, int cor)
 
 void tela_escrever_texto(Tela *tela, int linha, int coluna, const char *texto, int cor) {
     int i;
-    int col_atual;
 
     if (tela == NULL || texto == NULL) {
         return;
     }
 
-    if (linha < 0 || linha >= tela->linhas) {
-        return;
-    }
-
-    i = 0;
-    col_atual = coluna;
-    while (texto[i] != '\0') {
-        if (col_atual >= 0 && col_atual < tela->colunas) {
-            tela->matriz[linha][col_atual] = texto[i];
-            tela->cores[linha][col_atual] = cor;
-        }
-        i++;
-        col_atual++;
+    for (i = 0; texto[i] != '\0'; i++) {
+        tela_definir_caractere(tela, linha, coluna + i, texto[i], cor);
     }
 }
 
 void tela_escrever_centralizado(Tela *tela, int linha, const char *texto, int cor) {
-    int tamanho;
     int col_ini;
 
     if (tela == NULL || texto == NULL) {
         return;
     }
 
-    tamanho = (int)strlen(texto);
-    col_ini = (tela->colunas - tamanho) / 2;
+    col_ini = (tela->colunas - (int)strlen(texto)) / 2;
     if (col_ini < 0) {
         col_ini = 0;
     }
 
     tela_escrever_texto(tela, linha, col_ini, texto, cor);
+}
+
+void tela_preencher_retangulo(Tela *tela,
+                              int lin_ini,
+                              int col_ini,
+                              int lin_fim,
+                              int col_fim,
+                              char ch,
+                              int cor) {
+    int l;
+    int c;
+
+    if (tela == NULL) {
+        return;
+    }
+
+    for (l = lin_ini; l <= lin_fim; l++) {
+        for (c = col_ini; c <= col_fim; c++) {
+            tela_definir_caractere(tela, l, c, ch, cor);
+        }
+    }
 }
 
 void tela_desenhar_retangulo(Tela *tela,

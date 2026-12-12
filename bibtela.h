@@ -144,19 +144,22 @@ void tela_limpar_matriz(Tela *tela);
  */
 void tela_definir_caractere(Tela *tela, int linha, int coluna, char ch, int cor);
 
-/*
- * Escreve uma string na matriz a partir de (linha, coluna) com a cor informada.
- */
+/* Escreve uma string na matriz a partir de (linha, coluna) com a cor informada. */
 void tela_escrever_texto(Tela *tela, int linha, int coluna, const char *texto, int cor);
 
-/*
- * Escreve uma string centralizada horizontalmente na linha especificada.
- */
+/* Escreve uma string centralizada horizontalmente na linha especificada. */
 void tela_escrever_centralizado(Tela *tela, int linha, const char *texto, int cor);
 
-/*
- * Desenha um retangulo de bordas na matriz usando os caracteres informados.
- */
+/* Preenche uma regiao retangular da matriz com um caractere e uma cor. */
+void tela_preencher_retangulo(Tela *tela,
+                              int lin_ini,
+                              int col_ini,
+                              int lin_fim,
+                              int col_fim,
+                              char ch,
+                              int cor);
+
+/* Desenha um retangulo de bordas na matriz usando os caracteres informados. */
 void tela_desenhar_retangulo(Tela *tela,
                              int lin_ini,
                              int col_ini,
