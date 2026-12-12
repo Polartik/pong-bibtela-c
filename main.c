@@ -735,6 +735,7 @@ static int exibir_pausa(Tela *tela, const EstadoPartida *estado) {
 
     while (1) {
         desenhar_cena_partida(tela, estado);
+        tela_preencher_retangulo(tela, lin_ini + 1, col_ini + 1, lin_ini + 6, col_fim - 1, ' ', COR_PADRAO);
         tela_desenhar_retangulo(tela, lin_ini, col_ini, lin_ini + 7, col_fim, '=', '|', '+', COR_ALERTA);
         tela_escrever_centralizado(tela, lin_ini + 2, "JOGO PAUSADO", COR_ALERTA);
         tela_escrever_centralizado(tela, lin_ini + 4, "[P / Espaco] Continuar", COR_PLACAR);
