@@ -1,5 +1,7 @@
 # Pong Interativo em ANSI C com `bibtela` e `ncurses` / `pdcurses`
 
+**Repositório GitHub:** https://github.com/Polartik/pong-bibtela-c
+
 Projeto desenvolvido para a disciplina de **Programação Estruturada** (Prof. **Jose Eleudson Gurgel Queiroz**), expandindo a biblioteca de interface textual baseada em matriz de caracteres (`bibtela`) com suporte a entrada não bloqueante, cores, controle de quadros, movimentação de raquetes, placar dinâmico e menus interativos.
 
 ## Equipe
@@ -15,7 +17,7 @@ Projeto desenvolvido para a disciplina de **Programação Estruturada** (Prof. *
 2. **Suporte Completo a Cores:** bordas, placar, raquetes de cada jogador, rede central, bola, mensagens de alerta e destaques de menu renderizados com pares de cores do `curses`.
 3. **Física Aprimorada e Efeitos Visuais:**
    - Rebote nas raquetes com **variação de ângulo** proporcional ao ponto de impacto (centro = tiro reto; extremidades = ângulo aberto).
-   - **Aceleração gradual** da velocidade da bola a cada rebatida no *rally* (de `100%` até `185%`), com subpassos de integração para evitar atravessamento das raquetes.
+   - **Aceleração gradual** da velocidade da bola a cada rebatida no *rally* (de `100%` até `185%`), com verificação direta de cruzamento da coluna das raquetes.
    - **Rastro visual da bola** (`O`, `*`, `.`), destaque nas bordas superior/inferior ao quicar e **animação de explosão de partículas + piscar de borda lateral e placar** ao marcar ponto.
 4. **Interface Centralizada e Responsiva (~60 FPS):** uso de `getmaxyx(stdscr, ...)` para centralizar vertical e horizontalmente a matriz na janela do terminal, adaptando a área útil (`24x80` até `34x108`) sem espaços vazios excessivos, com compensação de proporção `1:2` para diagonais contínuas e movimentação suave das raquetes.
 
@@ -47,12 +49,13 @@ A `bibtela` mantém uma matriz lógica de caracteres `char matriz[34][108]` acom
 - `tela_configurar_bloqueio(int atraso_ms)`: alterna dinamicamente entre entrada não bloqueante (`nodelay(stdscr, TRUE)` quando `0`, usada durante a partida), espera limitada (`timeout(ms)` quando `> 0`, usada em menus para economizar CPU) e modo bloqueante (`< 0`).
 - `tela_capturar_tecla(void)`: lê uma tecla via `getch()`, ignorando `KEY_RESIZE`, normalizando variações de `Enter` (`\r`, `\n`, `KEY_ENTER`) para `TECLA_ENTER` e retornando `TECLA_NENHUMA` (`ERR`) se nenhuma tecla foi pressionada.
 - `tela_tecla_pressionada(int codigo_tecla)` e `tela_suporta_leitura_continua(void)`: permitem leitura contínua em tempo real das teclas de movimentação no Windows (`GetAsyncKeyState`) sem depender do atraso de repetição do sistema operacional.
-- `tela_tempo_segundos(void)` e `tela_aguardar_ms(int ms)`: fornecem relógio de alta precisão (`QueryPerformanceCounter` no Windows) para física por `delta time` e pausa apenas do tempo restante de cada quadro (~60 FPS).
+- `tela_aguardar_ms(int ms)`: pausa a execução pelo tempo informado (`Sleep` no Windows / `napms` no Linux) para manter o ritmo fixo de ~60 FPS (`FRAME_MS = 16`).
 
 #### Manipulação da matriz e renderização
 - `tela_limpar_matriz(Tela *tela)`: preenche a matriz de caracteres com espaços `' '` e zera a matriz de cores.
 - `tela_definir_caractere(Tela *tela, int linha, int coluna, char ch, int cor)`: grava um caractere e sua cor verificando os limites ativos `[0..linhas-1]` e `[0..colunas-1]` (evitando invasão de memória).
-- `tela_escrever_texto(...)` e `tela_escrever_centralizado(...)`: escrevem textos completos com segurança e alinhamento automático.
+- `tela_escrever_texto(...)` e `tela_escrever_centralizado(...)`: escrevem textos completos reutilizando `tela_definir_caractere` com alinhamento automático.
+- `tela_preencher_retangulo(...)`: preenche uma região retangular da matriz com um caractere e cor (usada, por exemplo, para limpar o fundo interno da caixa de pausa).
 - `tela_desenhar_retangulo(...)` e `tela_desenhar_linha_vertical_pontilhada(...)`: constroem molduras, caixas de menu e a rede central da quadra.
 - `tela_renderizar(const Tela *tela)` e `tela_invalidar_render(void)`: centralizam a matriz com `getmaxyx(stdscr, ...)` e usam **renderização diferencial** (buffer sombra) para chamar `mvaddch()` apenas nas células que mudaram desde o quadro anterior, eliminando travamentos no Windows Terminal.
 
@@ -64,13 +67,15 @@ A `bibtela` mantém uma matriz lógica de caracteres `char matriz[34][108]` acom
 - `tela_exibir_menu(...)`: constrói e controla um menu navegável centralizado vertical e horizontalmente com retorno do índice selecionado.
 
 ### 2. Programa Principal ([`main.c`](main.c))
-- `calcular_limites_quadra` / `inicializar_partida` / `lancar_bola`: adaptam a arena às dimensões da `Tela` e configuram o saque com compensação de proporção `1:2` (`ASPECTO_TERMINAL`).
-- `mover_raquete_continuo`: converte deslocamentos contínuos baseados em `delta time` (linhas/segundo) para movimentos inteiros validados por `tela_mover_raquete`.
+- `arredondar`: converte posições `double` para o inteiro mais próximo em ANSI C.
+- `calcular_quadra` / `inicializar_partida` / `lancar_bola`: preenchem a `struct Quadra` (7 campos) conforme a `Tela` e configuram o saque com compensação de proporção `1:2` (`ASPECTO_TERMINAL`).
+- `ler_entradas_partida`: concentra a leitura de controle (`P`, `Q`, `ESC`) via `getch()` e a movimentação das raquetes (`GetAsyncKeyState` no Windows e *fallback* de 1 linha por evento via `tela_mover_raquete` no Linux).
+- `mover_raquete_suave`: converte deslocamentos contínuos de passo fixo (`DT_FIXO = 0.016`) para posições inteiras validadas por `tela_mover_raquete`.
 - `aplicar_rebote_raquete`: calcula o ponto de impacto relativo na raquete para definir o novo ângulo de saída e incrementa gradualmente a velocidade da bola.
-- `atualizar_cpu`: controla a raquete direita com movimento contínuo baseado em `delta time` no modo 1 Jogador em três níveis de dificuldade.
+- `atualizar_cpu`: controla a raquete direita com movimento contínuo no modo 1 Jogador em três níveis de dificuldade.
 - `animar_ponto_lateral`: executa explosão de partículas no ponto de impacto e pisca a borda lateral atingida e o placar quando um ponto é marcado.
-- `atualizar_bola`: atualiza `x` e `y` continuamente por `delta time`, tratando reflexão exata nas bordas superior/inferior e interseção contínua com as raquetes antes de arredondar para desenhar na matriz.
-- `exibir_pausa`, `exibir_fim_de_partida` e `exibir_instrucoes`: gerenciam telas auxiliares centralizadas e permitem reiniciar ou trocar de modo sem fechar o executável.
+- `atualizar_bola`: atualiza `x` e `y` com passo fixo (~60 FPS), tratando colisões com bordas superior/inferior, verificação direta de cruzamento nas raquetes e pontuação lateral.
+- `executar_partida`, `exibir_pausa`, `exibir_fim_de_partida` e `exibir_instrucoes`: gerenciam o loop linear da partida e telas auxiliares centralizadas usando `enum EstadoFluxo` (`FLUXO_CONTINUAR`, `FLUXO_REINICIAR`, `FLUXO_MENU`, `FLUXO_SAIR`).
 
 ---
 
