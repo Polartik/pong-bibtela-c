@@ -76,7 +76,7 @@ static void inicializar_cores(void)
     }
 }
 
-/* Limpa o buffer sombra para obrigar o redesenho completo no proximo frame */
+/* Alinha o buffer sombra com o estado limpo apos erase() */
 static void resetar_buffer_sombra(void)
 {
     int l;
@@ -86,8 +86,8 @@ static void resetar_buffer_sombra(void)
     {
         for (c = 0; c < TELA_MAX_COLUNAS; c++)
         {
-            g_ultimo_char[l][c] = '\0';
-            g_ultima_cor[l][c] = -1;
+            g_ultimo_char[l][c] = ' ';
+            g_ultima_cor[l][c] = COR_PADRAO;
         }
     }
 }
@@ -147,6 +147,7 @@ void tela_inicializar(Tela *tela, int atraso_ms)
     cbreak();
     noecho();
     keypad(stdscr, TRUE);
+    leaveok(stdscr, TRUE);
     curs_set(0);
 
     inicializar_cores();
@@ -167,10 +168,18 @@ void tela_encerrar(void)
     endwin();
 }
 
+/*
+ * Configura o comportamento de espera do getch():
+ * - atraso_ms == 0 : modo nao bloqueante (zera timeout antes do nodelay,
+ *                    essencial no PDCurses 3.4 para nao manter atraso antigo).
+ * - atraso_ms > 0  : aguarda ate atraso_ms ms (ideal para menus/pausa).
+ * - atraso_ms < 0  : bloqueia indefinidamente ate uma tecla ser pressionada.
+ */
 void tela_configurar_bloqueio(int atraso_ms)
 {
     if (atraso_ms == 0)
     {
+        timeout(0);
         nodelay(stdscr, TRUE);
     }
     else if (atraso_ms > 0)
@@ -263,6 +272,25 @@ int tela_tecla_pressionada(int codigo_tecla)
 #else
     (void)codigo_tecla;
     return 0;
+#endif
+}
+
+int tela_suporta_relogio_ms(void)
+{
+#if defined(_WIN32) || defined(__MINGW32__)
+    return 1;
+#else
+    return 0;
+#endif
+}
+
+/* Retorna o tempo decorrido em milissegundos usando API leve do Windows */
+unsigned long tela_tempo_ms(void)
+{
+#if defined(_WIN32) || defined(__MINGW32__)
+    return (unsigned long)GetTickCount();
+#else
+    return 0UL;
 #endif
 }
 
@@ -660,6 +688,7 @@ int tela_exibir_menu(Tela *tela,
     }
 
     selecionado = 0;
+    flushinp();
     tela_configurar_bloqueio(35);
 
     while (1)
@@ -697,10 +726,10 @@ int tela_exibir_menu(Tela *tela,
             lin_fim = tela->linhas - 4;
         }
 
-        col_ini = (tela->colunas - 58) / 2;
-        if (col_ini < 4)
+        col_ini = (tela->colunas - 64) / 2;
+        if (col_ini < 3)
         {
-            col_ini = 4;
+            col_ini = 3;
         }
         col_fim = tela->colunas - 1 - col_ini;
 

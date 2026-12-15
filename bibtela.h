@@ -78,6 +78,8 @@ void tela_configurar_bloqueio(int atraso_ms);
 int tela_capturar_tecla(void);
 int tela_suporta_leitura_continua(void);
 int tela_tecla_pressionada(int codigo_tecla);
+int tela_suporta_relogio_ms(void);
+unsigned long tela_tempo_ms(void);
 void tela_aguardar_ms(int ms);
 void tela_invalidar_render(void);
 
