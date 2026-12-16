@@ -203,6 +203,9 @@ Melhore este README para se adequar a um padrão cientifico.
 - Conferência da preservação das informações técnicas originais.
 - Verificação da utilização exclusiva de Markdown, sem HTML.
 - Avaliação da estrutura final para publicação no GitHub.
+- - Revisão do conteúdo antes do versionamento.
+- Conferência da renderização do Markdown na aba "Preview".
+- Verificação da branch de destino (`main`).
 
 ---
 
@@ -246,6 +249,8 @@ A utilização dessas ferramentas não substituiu a necessidade de análise e va
 As decisões sobre as regras do jogo, sua arquitetura, os controles, a experiência de utilização e os critérios de validação fizeram parte do processo de desenvolvimento da equipe.
 
 Dessa forma, a Inteligência Artificial foi empregada como ferramenta auxiliar de programação e documentação, enquanto a equipe permaneceu responsável pelas decisões do projeto, pela avaliação dos resultados e pela entrega final.
+
+
 
 ---
 
